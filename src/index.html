@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<!--CSP-->
+<title>黃油引擎辨識小幫手</title>
+<!--STYLE-->
+</head>
+<body>
+<main>
+  <header>
+    <h1>黃油引擎辨識小幫手</h1>
+    <p class="lead">選一個遊戲資料夾，看它是哪種引擎、Android 平板上該用什麼工具。</p>
+  </header>
+
+  <section class="pick">
+    <label class="pick-btn" id="pickLabel">
+      <span>選遊戲資料夾</span>
+      <input id="pick" type="file" webkitdirectory multiple>
+    </label>
+    <p class="hint">本工具不會上傳任何東西。<strong>Chrome 跳出「要將 N 個檔案上傳到這個網站嗎？」只是瀏覽器的固定用語，實際上不會上傳</strong>，請按「上傳」繼續；檔名只在這台裝置上讀。</p>
+    <p class="hint">檔案很多的遊戲（上萬個檔），Android 的 Chrome 要先花幾分鐘清點檔案，這段時間畫面不會動，請不要關掉，等它跳出確認視窗。</p>
+    <p class="hint">Android：請選遊戲資料夾本身（例如 Download 裡的遊戲資料夾），系統不允許直接選「Download」或整個內部儲存空間。</p>
+    <p class="unsupported" id="unsupported" hidden>這個瀏覽器不支援選資料夾，請改用 Chrome 或 Edge。</p>
+  </section>
+
+  <section id="status" class="status" aria-live="polite"></section>
+  <section id="result"></section>
+
+  <footer>
+    <p>資料日期 <span id="dataDate"></span>。工具網址會變，下載前請確認是官方網站。</p>
+    <p>這個網頁不連網、不用統計碼、不載入任何外部檔案；判斷都在你的裝置上完成。</p>
+  </footer>
+</main>
+<!--SCRIPT-->
+</body>
+</html>

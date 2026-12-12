@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>資料夾選取實測</title>
+<style>
+body{font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif;margin:16px;font-size:16px}
+button,label{display:block;margin:10px 0;padding:12px;border:1px solid #888;background:#f4f4f4;font-size:16px;border-radius:3px}
+pre{white-space:pre-wrap;background:#fafafa;border:1px solid #ccc;padding:8px;font-size:13px}
+</style></head><body>
+<h3>資料夾選取實測（只在本機讀，不上傳）</h3>
+<pre id="cap"></pre>
+<label>A. input webkitdirectory<input id="dir" type="file" webkitdirectory></label>
+<label>B. input multiple（一般多選）<input id="multi" type="file" multiple></label>
+<button id="sdp">C. showDirectoryPicker()</button>
+<pre id="out">尚未選取</pre>
+<script>
+const cap=document.getElementById('cap'),out=document.getElementById('out');
+const i=document.createElement('input');
+cap.textContent=[
+ 'UA: '+navigator.userAgent,
+ "'webkitdirectory' in input: "+('webkitdirectory' in i),
+ 'showDirectoryPicker: '+(typeof window.showDirectoryPicker),
+ 'showOpenFilePicker: '+(typeof window.showOpenFilePicker),
+ 'isSecureContext: '+window.isSecureContext,
+].join('\n');
+function report(tag,files){
+ const arr=[...files];
+ const paths=arr.map(f=>f.webkitRelativePath||f.name);
+ out.textContent=tag+' 檔案數='+arr.length+'\n'+paths.slice(0,40).join('\n');
+ document.title='RESULT '+tag+' '+arr.length;
+}
+document.getElementById('dir').onchange=e=>report('A',e.target.files);
+document.getElementById('multi').onchange=e=>report('B',e.target.files);
+document.getElementById('sdp').onclick=async()=>{
+ try{
+  const h=await window.showDirectoryPicker();
+  const paths=[];
+  async function walk(d,p){for await(const [n,c] of d.entries()){if(c.kind==='file')paths.push(p+n);else await walk(c,p+n+'/');}}
+  await walk(h,h.name+'/');
+  out.textContent='C 檔案數='+paths.length+'\n'+paths.slice(0,40).join('\n');
+  document.title='RESULT C '+paths.length;
+ }catch(err){out.textContent='C 錯誤: '+err.name+' '+err.message;document.title='RESULT C ERR '+err.name;}
+};
+</script></body></html>

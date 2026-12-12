@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UMUFZqB5TERnomyGWVC421krTTvD1Lo+DY+SGbmB+Y8='; style-src 'sha256-VgBkQb1pQHDjgdhIvRqXjaP5pZBfa9nnDuKZsBg5ENg='; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>黃油引擎辨識小幫手</title>
+<style>
+:root {
+  --ink: #222;
+  --sub: #5b5b5b;
+  --line: #d4d2cc;
+  --bg: #f6f5f1;
+  --card: #fff;
+  --accent: #1f3a68;
+  --warn-bg: #fff6dc;
+  --warn-line: #d6b04a;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Microsoft JhengHei", "Noto Sans TC", "PingFang TC", "Noto Sans CJK TC", sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+}
+main { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
+h1 { font-size: 24px; font-weight: 700; margin: 0 0 4px; }
+h2 { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
+h3 { font-size: 16px; font-weight: 700; margin: 18px 0 6px; }
+.lead { margin: 0 0 18px; color: var(--sub); }
+.pick { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 16px; }
+.pick-btn {
+  display: inline-block;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  padding: 12px 22px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 17px;
+}
+.pick-btn:focus-within { outline: 3px solid #9bb2d8; outline-offset: 2px; }
+.pick-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.hint { margin: 10px 0 0; font-size: 14px; color: var(--sub); }
+.hint strong { color: var(--ink); font-weight: 700; }
+.unsupported { margin: 10px 0 0; padding: 8px 10px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 3px; }
+.status { margin: 16px 0 0; color: var(--sub); font-size: 14px; min-height: 1em; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 16px; margin-top: 12px; }
+.tag {
+  display: inline-block;
+  font-size: 13px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  border-radius: 2px;
+  padding: 0 6px;
+  margin-left: 8px;
+  vertical-align: 2px;
+  font-weight: 700;
+}
+.tag.maybe { border-color: #8a6d1f; color: #8a6d1f; }
+.path { font-family: Consolas, "Courier New", monospace; font-size: 13px; word-break: break-all; color: #333; }
+ul, ol { margin: 4px 0; padding-left: 22px; }
+li { margin: 2px 0; }
+a { color: var(--accent); }
+.links a { display: inline-block; margin: 2px 12px 2px 0; font-weight: 700; }
+.note { margin: 8px 0 0; }
+.warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 3px; padding: 10px 12px; margin-top: 12px; }
+.src { color: var(--sub); font-size: 13px; }
+details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+summary { cursor: pointer; font-weight: 700; }
+.choose { margin: 4px 8px 4px 0; padding: 6px 12px; border: 1px solid var(--accent); background: #fff; color: var(--accent); border-radius: 3px; font: inherit; cursor: pointer; }
+footer { margin-top: 28px; font-size: 13px; color: var(--sub); border-top: 1px solid var(--line); padding-top: 10px; }
+footer p { margin: 2px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>黃油引擎辨識小幫手</h1>
+    <p class="lead">選一個遊戲資料夾，看它是哪種引擎、Android 平板上該用什麼工具。</p>
+  </header>
+
+  <section class="pick">
+    <label class="pick-btn" id="pickLabel">
+      <span>選遊戲資料夾</span>
+      <input id="pick" type="file" webkitdirectory multiple>
+    </label>
+    <p class="hint">本工具不會上傳任何東西。<strong>Chrome 跳出「要將 N 個檔案上傳到這個網站嗎？」只是瀏覽器的固定用語，實際上不會上傳</strong>，請按「上傳」繼續；檔名只在這台裝置上讀。</p>
+    <p class="hint">檔案很多的遊戲（上萬個檔），Android 的 Chrome 要先花幾分鐘清點檔案，這段時間畫面不會動，請不要關掉，等它跳出確認視窗。</p>
+    <p class="hint">Android：請選遊戲資料夾本身（例如 Download 裡的遊戲資料夾），系統不允許直接選「Download」或整個內部儲存空間。</p>
+    <p class="unsupported" id="unsupported" hidden>這個瀏覽器不支援選資料夾，請改用 Chrome 或 Edge。</p>
+  </section>
+
+  <section id="status" class="status" aria-live="polite"></section>
+  <section id="result"></section>
+
+  <footer>
+    <p>資料日期 <span id="dataDate"></span>。工具網址會變，下載前請確認是官方網站。</p>
+    <p>這個網頁不連網、不用統計碼、不載入任何外部檔案；判斷都在你的裝置上完成。</p>
+  </footer>
+</main>
+<script>
+(() => {
+"use strict";
+// ---- engines.js
+// 引擎對照表資料（資料日期 2026-12-12）。只放資料，判斷邏輯在 detect.js。
+// confidence 上限：phase1 的引擎可以到「確定」，其他引擎最多「疑似」（規格書「分兩階段做」）。
+
+const DATA_DATE = '2026-12-12';
+
+const LINKS = {
+  joiplay: { name: 'JoiPlay（作者 Patreon）', url: 'https://www.patreon.com/joiplay' },
+  easyrpgSite: { name: 'EasyRPG 官網下載頁', url: 'https://easyrpg.org/player/downloads/' },
+  easyrpgPlay: { name: 'Google Play', url: 'https://play.google.com/store/apps/details?id=org.easyrpg.player' },
+  easyrpgFdroid: { name: 'F-Droid', url: 'https://f-droid.org/packages/org.easyrpg.player/' },
+  onscripter: { name: 'ONScripter 官方頁', url: 'https://ogapee.github.io/www/onscripter_en.html' },
+  scummvm: { name: 'ScummVM 官方下載頁', url: 'https://www.scummvm.org/downloads/' },
+  winlator: { name: 'Winlator 官方 GitHub', url: 'https://github.com/brunodev85/winlator/releases' },
+  rar: { name: 'RARLAB 官方下載頁（RAR for Android）', url: 'https://www.rarlab.com/download.htm' },
+  sevenzip: { name: '7-Zip 官網（Windows）', url: 'https://www.7-zip.org/' },
+};
+
+const JOIPLAY_STEPS = [
+  '從作者 Patreon 下載 JoiPlay 主程式（需要時再下載對應外掛），Android 設定裡允許「安裝不明來源的應用程式」。',
+  '把整個遊戲資料夾複製到平板（例如 Download 裡的一個資料夾）。',
+  '開 JoiPlay，按「＋」→「Add Game」，選遊戲資料夾裡的 Game.exe 或 index.html。',
+  '依需要調整虛擬按鍵，開始玩。',
+];
+
+const WINLATOR_STEPS = [
+  '從 Winlator 官方 GitHub 的 Releases 下載 APK 安裝。',
+  '建立容器（Container），把遊戲資料夾複製到平板。',
+  '在 Winlator 裡找到遊戲的 .exe 執行；卡頓或爆音時照下面的「Winlator 建議設定」逐項調整。',
+];
+
+const WINLATOR_TIPS = [
+  { text: '音效爆音：在容器設定把 ALSA／PulseAudio 的 average latency 調高（官方舉例：舊遊戲調到 90ms 就好了）。', source: '官方 README' },
+  { text: '不穩定或閃退：Container Settings → Advanced 換 Box64 preset，先試 Stability。', source: '官方 README' },
+  { text: 'Unity 遊戲：Box64 preset 用 Stability，或在捷徑設定加執行參數 -force-gfx-direct。', source: '官方 README' },
+  { text: 'Snapdragon 平板：圖形驅動選 Turnip。', source: '常見說法' },
+  { text: '日文遊戲：容器語系設成日文（LC_ALL=ja_JP.UTF-8）並裝日文字型，避免亂碼或打不開。', source: '常見說法' },
+  { text: '舊遊戲畫面不對：圖形改用 WineD3D 試試。', source: '常見說法' },
+];
+
+const winlatorTool = {
+  name: 'Winlator',
+  links: ['winlator'],
+  steps: WINLATOR_STEPS,
+  winlator: true,
+};
+
+const joiplayTool = (plugin) => ({
+  name: plugin ? `JoiPlay＋${plugin}` : 'JoiPlay',
+  links: ['joiplay'],
+  steps: JOIPLAY_STEPS,
+});
+
+// tier：同一個資料夾有好幾種引擎時，數字小的優先（專屬資料檔優先、通用外殼最後）。
+const ENGINES = {
+  mz: { name: 'RPG Maker MZ', tier: 10, phase1: true,
+    android: joiplayTool(null), alt: winlatorTool,
+    note: 'JoiPlay 主程式就能跑 MZ，不用外掛。之前用 Winlator 卡頓或爆音的，改用 JoiPlay 通常會順很多。' },
+  mv: { name: 'RPG Maker MV', tier: 11, phase1: true,
+    android: joiplayTool(null), alt: winlatorTool,
+    note: 'JoiPlay 主程式就能跑 MV，不用外掛。之前用 Winlator 卡頓或爆音的，改用 JoiPlay 通常會順很多。' },
+  vxace: { name: 'RPG Maker VX Ace', tier: 12, phase1: true,
+    android: joiplayTool('RPG Maker 外掛'), alt: winlatorTool },
+  vx: { name: 'RPG Maker VX', tier: 13, phase1: true,
+    android: joiplayTool('RPG Maker 外掛'), alt: winlatorTool },
+  xp: { name: 'RPG Maker XP', tier: 14, phase1: true,
+    android: joiplayTool('RPG Maker 外掛'), alt: winlatorTool },
+  rgss: { name: 'RPG Maker XP／VX／VX Ace（版本未定）', tier: 15, phase1: true,
+    android: joiplayTool('RPG Maker 外掛'), alt: winlatorTool },
+  rm2k: { name: 'RPG Maker 2000／2003', tier: 16, phase1: true,
+    android: { name: 'EasyRPG Player（開源）', links: ['easyrpgSite', 'easyrpgPlay', 'easyrpgFdroid'],
+      steps: ['從 Google Play、F-Droid 或 EasyRPG 官網安裝 EasyRPG Player。', '把整個遊戲資料夾複製到平板。', '開 EasyRPG Player，指定遊戲所在的資料夾，選遊戲開始玩。'] },
+    alt: winlatorTool, note: 'JoiPlay 官網的支援清單沒有 2000／2003，所以備案是 Winlator。' },
+  tyrano: { name: 'TyranoBuilder／TyranoScript', tier: 20, phase1: true,
+    android: joiplayTool(null), alt: winlatorTool,
+    note: '有些作者會自己出 Android 版，有的話優先用作者的。' },
+  renpy: { name: "Ren'Py", tier: 21, phase1: true,
+    android: joiplayTool("Ren'Py 外掛（8.x 遊戲用 8.5 外掛、7.x 用 7.7.1 外掛）"), alt: winlatorTool,
+    note: '很多 Ren\'Py 作者會自己出 Android 版，有的話優先用作者的。' },
+  nscripter: { name: 'NScripter', tier: 22, phase1: true,
+    android: { name: 'ONScripter', links: ['onscripter'],
+      steps: ['從 ONScripter 官方頁的連結安裝 Android 版。', '把遊戲資料夾複製到平板（ONScripter 需要能寫入的資料夾來存檔）。', '開 ONScripter 選遊戲資料夾。'] },
+    alt: winlatorTool, note: '部分高解析度遊戲可能有問題。' },
+  ags: { name: 'AGS（Adventure Game Studio）', tier: 23, phase1: true,
+    android: { name: 'ScummVM', links: ['scummvm'],
+      steps: ['從 ScummVM 官方下載頁安裝 Android 版。', '把遊戲資料夾複製到平板。', '開 ScummVM →「Add Game」選遊戲資料夾。'] },
+    alt: winlatorTool, note: 'ScummVM 支援 AGS 2.5 以上的遊戲。' },
+  wolf: { name: 'Wolf RPG 編輯器', tier: 30, android: winlatorTool, note: '沒有 Android 版播放器，只能用 Winlator。' },
+  kirikiri: { name: '吉里吉里（KiriKiri）', tier: 31, android: winlatorTool,
+    note: 'Kirikiroid2 原版已停更、沒有可靠的官方下載，不推薦；用 Winlator。' },
+  siglus: { name: 'Siglus', tier: 32, android: winlatorTool },
+  reallive: { name: 'RealLive', tier: 33, android: winlatorTool },
+  bgi: { name: 'BGI（Ethornell）', tier: 34, android: winlatorTool },
+  catsystem2: { name: 'CatSystem2', tier: 35, android: winlatorTool },
+  artemis: { name: 'Artemis', tier: 36, android: winlatorTool, note: '有些作者會出 Android 版，先找作者的。' },
+  yuris: { name: 'YU-RIS', tier: 37, android: winlatorTool },
+  qlie: { name: 'QLIE', tier: 38, android: winlatorTool },
+  srpg: { name: 'SRPG Studio', tier: 39, android: winlatorTool },
+  construct: { name: 'Construct 2／3', tier: 40, android: joiplayTool(null), alt: winlatorTool },
+  gamemaker: { name: 'GameMaker', tier: 41, android: winlatorTool },
+  godot: { name: 'Godot', tier: 42, android: joiplayTool('Godot 外掛'), alt: winlatorTool,
+    note: 'JoiPlay 只支援用 GDScript 寫的 Godot 遊戲。' },
+  flash: { name: 'Flash', tier: 43, android: joiplayTool('Ruffle 外掛'), alt: winlatorTool },
+  unity: { name: 'Unity', tier: 60, android: winlatorTool, note: '先找作者有沒有出 Android 版；Winlator 跑 Unity 很吃硬體。' },
+  unreal: { name: 'Unreal Engine', tier: 61, android: winlatorTool, note: '先找作者有沒有出 Android 版；Winlator 跑 Unreal 很吃硬體。' },
+  electron: { name: 'Electron 網頁遊戲', tier: 70, android: joiplayTool(null), alt: winlatorTool,
+    note: '裡面其實是網頁遊戲，可以試 JoiPlay 的 HTML 模式（選 resources/app 裡的 index.html）。' },
+  nwjs: { name: 'NW.js 網頁遊戲', tier: 71, android: joiplayTool(null), alt: winlatorTool,
+    note: '裡面其實是網頁遊戲，可以試 JoiPlay 的 HTML 模式（選 index.html）。' },
+  html5: { name: '一般 HTML5 網頁遊戲', tier: 80, android: joiplayTool(null), alt: winlatorTool },
+};
+
+const CONFIDENCE_LABEL = { sure: '確定', likely: '很可能', maybe: '疑似' };
+
+// ---- detect.js
+// 判斷邏輯：輸入檔案路徑清單，輸出判斷結果。不碰畫面、不連網。
+// entries: [{ path: 'Game/www/js/rpg_core.js', size: 123 }]，path 就是 webkitRelativePath（第一段是選的資料夾名稱）。
+// size 只在需要時才讀（Android 上讀每個檔的大小都要問系統一次，3 萬個檔會卡好幾分鐘）。
+// options.readText(path)：讀小文字檔（只有 RPG Maker XP／VX／VX Ace 分版本時讀 Game.ini）。
+
+
+const LIMITS = { maxDepth: 8, maxFiles: 200000, maxIniBytes: 65536 };
+
+const CONF_RANK = { sure: 3, likely: 2, maybe: 1 };
+const ARCHIVE_RE = /\.(zip|rar|7z|lzh|lha|tar|gz|tgz|cab)$|\.part\d+\.rar$|\.r\d\d$|\.(7z|zip)\.\d{3}$/;
+const MOJIBAKE_RE = /[�\u0080-\u009F─-▟]|[ƒ‚][\x40-\xFF]/;
+const SHELL_DIRS = ['www', 'resources/app', 'package.nw'];
+
+// 只把 A–Z 轉小寫，字串長度不變，切字串時原文和小寫的位置才對得上。
+const lower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const parent = (d) => { const i = d.lastIndexOf('/'); return i < 0 ? '' : d.slice(0, i); };
+const baseOf = (p) => p.slice(p.lastIndexOf('/') + 1);
+const extOf = (b) => { const i = b.lastIndexOf('.'); return i <= 0 ? '' : b.slice(i + 1); };
+const depthOf = (d) => (d === '' ? 0 : d.split('/').length);
+const endsWithDir = (dl, name) => dl === name || dl.endsWith('/' + name);
+
+// www（MV）、resources/app（Electron）、package.nw（NW.js）往上一層才是遊戲資料夾
+function gameRoot(d) {
+  const dl = lower(d);
+  for (const s of SHELL_DIRS) {
+    if (dl === s) return '';
+    if (dl.endsWith('/' + s)) return d.slice(0, d.length - s.length - 1);
+  }
+  return d;
+}
+
+// 回傳 dir 裡名為 seg 的那層「之前」的路徑；沒有就回傳 null。
+// last=true 找最後一個（上層資料夾剛好也叫 Game 時，才不會把根目錄算錯）
+function prefixBefore(d, seg, last = false) {
+  const parts = d.split('/');
+  const i = last ? parts.map(lower).lastIndexOf(seg) : parts.findIndex((p) => lower(p) === seg);
+  return i < 0 ? null : parts.slice(0, i).join('/');
+}
+
+function normalize(entries) {
+  let rootName = '';
+  const files = [];
+  for (const e of entries) {
+    const raw = String(e.path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!raw) continue;
+    const slash = raw.indexOf('/');
+    let rel = raw;
+    if (slash >= 0) {
+      if (!rootName) rootName = raw.slice(0, slash);
+      rel = raw.slice(slash + 1);
+    }
+    if (!rel) continue;
+    const dir = parent(rel);
+    const base = baseOf(rel);
+    const bl = lower(base);
+    files.push({ path: raw, rel, dir, dl: lower(dir), base, bl, ext: extOf(bl), src: e });
+  }
+  return { rootName, files };
+}
+
+async function detect(entries, options = {}) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (list.length === 0) return { status: 'empty', fileCount: 0, groups: [], warnings: [] };
+  if (list.length > LIMITS.maxFiles) {
+    return { status: 'tooMany', fileCount: list.length, groups: [], warnings: [] };
+  }
+
+  const { rootName, files } = normalize(list);
+  const dirFiles = new Map(); // dl -> [file]
+  let skippedDeep = 0;
+  for (const f of files) {
+    if (!dirFiles.has(f.dl)) dirFiles.set(f.dl, []);
+    dirFiles.get(f.dl).push(f);
+  }
+  const hasExeIn = (dl) => (dirFiles.get(dl) || []).some((x) => x.ext === 'exe');
+  const sameStemExe = (f) => {
+    const stem = f.bl.slice(0, f.bl.length - f.ext.length - 1);
+    return (dirFiles.get(f.dl) || []).some((x) => x.bl === stem + '.exe');
+  };
+
+  // 收集線索：key = 引擎|遊戲資料夾
+  const hits = new Map();
+  const hit = (engine, root, flag, f) => {
+    const key = engine + '|' + lower(root);
+    let h = hits.get(key);
+    if (!h) { h = { engine, root, flags: new Set(), evidence: [] }; hits.set(key, h); }
+    h.flags.add(flag);
+    if (f && h.evidence.length < 3 && !h.evidence.includes(f.rel)) h.evidence.push(f.rel);
+  };
+  const iniByRoot = new Map(); // lower(root) -> file
+
+  for (const f of files) {
+    if (depthOf(f.dir) >= LIMITS.maxDepth) { skippedDeep++; continue; }
+    const { bl, ext, dir, dl } = f;
+
+    // RPG Maker MV／MZ
+    if ((bl === 'rmmz_core.js' || bl === 'rpg_core.js') && endsWithDir(dl, 'js')) {
+      hit(bl === 'rmmz_core.js' ? 'mz' : 'mv', gameRoot(parent(dir)), 'core', f);
+    }
+    // RPG Maker XP／VX／VX Ace
+    if (ext === 'rgss3a') hit('vxace', dir, 'archive', f);
+    if (ext === 'rgss2a') hit('vx', dir, 'archive', f);
+    if (ext === 'rgssad') hit('xp', dir, 'archive', f);
+    if (endsWithDir(dl, 'data')) {
+      if (ext === 'rvdata2') hit('vxace', parent(dir), 'data', f);
+      else if (ext === 'rvdata') hit('vx', parent(dir), 'data', f);
+      else if (ext === 'rxdata') hit('xp', parent(dir), 'data', f);
+    }
+    if (bl === 'game.ini' && (Number(f.src.size) || 0) <= LIMITS.maxIniBytes) iniByRoot.set(dl, f);
+    // RPG Maker 2000／2003
+    if (bl === 'rpg_rt.ldb') hit('rm2k', dir, 'ldb', f);
+    if (bl === 'rpg_rt.lmt') hit('rm2k', dir, 'lmt', f);
+    // Wolf RPG
+    if (bl === 'data.wolf') hit('wolf', dir, 'wolf', f);
+    else if (ext === 'wolf' && endsWithDir(dl, 'data')) hit('wolf', parent(dir), 'wolf', f);
+    if (endsWithDir(dl, 'data/basicdata')) hit('wolf', parent(parent(dir)), 'basic', f);
+    // Tyrano
+    {
+      const p = prefixBefore(dir, 'tyrano');
+      if (p !== null) hit('tyrano', gameRoot(p), 'tyranoDir', f);
+    }
+    if (ext === 'ks' && endsWithDir(dl, 'data/scenario')) {
+      const p = parent(parent(dir));
+      const key = 'tyrano|' + lower(gameRoot(p));
+      if (hits.has(key)) hits.get(key).flags.add('ks');
+      else (f._ksRoots ||= []).push(gameRoot(p));
+    }
+    // Ren'Py
+    if (['py', 'pyc', 'pyo', 'rpy', 'rpyc'].includes(ext)) {
+      const p = prefixBefore(dir, 'renpy', true);
+      if (p !== null) hit('renpy', p, 'renpyDir', f);
+    }
+    if (['rpa', 'rpyc', 'rpy'].includes(ext)) {
+      const p = prefixBefore(dir, 'game', true);
+      if (p !== null) hit('renpy', p, 'gameFiles', f);
+    }
+    // NScripter
+    if (bl === 'nscript.dat') hit('nscripter', dir, 'nscript', f);
+    if (bl === '0.txt' || bl === '00.txt') (f._txt0 = true);
+    if (ext === 'nsa' || ext === 'sar' || ext === 'ns2') hit('nscripter', dir, 'arc', f);
+    // AGS
+    if (bl === 'ac2game.dat' || bl === 'agsgame.dat') hit('ags', dir, 'dat', f);
+    if (ext === 'ags') hit('ags', dir, 'ags', f);
+    // 第二階段的引擎（最多「疑似」）
+    if (ext === 'xp3') hit('kirikiri', dir, 'xp3', f);
+    if (bl === 'scene.pck' || bl === 'siglusengine.exe') hit('siglus', dir, 'siglus', f);
+    if (bl === 'seen.txt' || bl === 'reallive.exe') hit('reallive', dir, 'reallive', f);
+    if (bl === 'bgi.exe' || bl === 'sysgrp.arc') hit('bgi', dir, 'bgi', f);
+    if (bl === 'cs2.exe') hit('catsystem2', dir, 'exe', f);
+    if (ext === 'int' && hasExeIn(dl)) hit('catsystem2', dir, 'int', f);
+    if (ext === 'pfs' || /\.pfs\.\d+$/.test(bl)) hit('artemis', dir, 'pfs', f);
+    if (ext === 'ypf') hit('yuris', dir, 'ypf', f);
+    if (ext === 'pack' && endsWithDir(dl, 'gamedata')) hit('qlie', parent(dir), 'pack', f);
+    if (bl === 'data.dts' || bl === 'runtime.rts') hit('srpg', dir, 'srpg', f);
+    if (bl === 'c2runtime.js' || bl === 'c3runtime.js') {
+      hit('construct', gameRoot(endsWithDir(dl, 'scripts') ? parent(dir) : dir), 'runtime', f);
+    }
+    if (bl === 'data.win') hit('gamemaker', dir, 'win', f);
+    if (ext === 'pck' && sameStemExe(f)) hit('godot', dir, 'pck', f);
+    if (ext === 'swf') hit('flash', dir, 'swf', f);
+    if (bl === 'unityplayer.dll') hit('unity', dir, 'dll', f);
+    if (/_data$/.test(dl) && (bl === 'globalgamemanagers' || bl === 'data.unity3d' || ext === 'assets')) {
+      hit('unity', parent(dir), 'dataDir', f);
+    }
+    if (ext === 'pak' && endsWithDir(dl, 'content/paks')) hit('unreal', parent(parent(parent(dir))), 'pak', f);
+    if (bl === 'app.asar' && endsWithDir(dl, 'resources')) hit('electron', parent(dir), 'asar', f);
+    if (bl === 'package.json' && endsWithDir(dl, 'resources/app')) hit('electron', gameRoot(dir), 'app', f);
+    if (bl === 'nw.pak' || bl === 'nw.dll' || bl === 'nw_elf.dll') hit('nwjs', dir, 'runtime', f);
+    if (bl === 'index.html' && depthOf(dir) <= 2) hit('html5', gameRoot(dir), 'index', f);
+  }
+
+  // Tyrano 的 .ks 可能比 tyrano/ 先掃到，補標記
+  for (const f of files) {
+    if (!f._ksRoots) continue;
+    for (const r of f._ksRoots) { const h = hits.get('tyrano|' + lower(r)); if (h) h.flags.add('ks'); }
+  }
+  // NScripter：0.txt 要搭配封包才算
+  for (const f of files) {
+    if (!f._txt0) continue;
+    const h = hits.get('nscripter|' + f.dl);
+    if (h) { h.flags.add('txt0'); if (h.evidence.length < 3) h.evidence.push(f.rel); }
+  }
+
+  // RPG Maker XP／VX／VX Ace：Game.ini 的 Library= 輔助判斷（只在本機讀這一個小檔）
+  if (typeof options.readText === 'function') {
+    for (const [rootKey, ini] of iniByRoot) {
+      const already = ['vxace', 'vx', 'xp'].some((e) => hits.has(e + '|' + rootKey));
+      if (!already && !hasExeIn(rootKey)) continue;
+      let text = '';
+      try { text = String(await options.readText(ini.path)); } catch { continue; }
+      const m = /^\s*Library\s*=\s*.*?RGSS(\d)/im.exec(text);
+      if (!m) continue;
+      const engine = { 1: 'xp', 2: 'vx', 3: 'vxace' }[m[1]] || 'rgss';
+      hit(engine, ini.dir, 'ini', ini);
+    }
+  }
+
+  // 每個線索算把握程度；不夠的丟掉
+  const candidates = [];
+  for (const h of hits.values()) {
+    const conf = confidenceOf(h);
+    if (!conf) continue;
+    const meta = ENGINES[h.engine];
+    candidates.push({
+      engine: h.engine,
+      root: h.root,
+      confidence: meta && meta.phase1 ? conf : 'maybe',
+      evidence: h.evidence,
+      tier: meta ? meta.tier : 99,
+    });
+  }
+
+  // 依遊戲資料夾分組，同一組再套引擎優先順序
+  const groupMap = new Map();
+  for (const c of candidates) {
+    const key = lower(c.root);
+    if (!groupMap.has(key)) groupMap.set(key, { root: c.root, depth: depthOf(c.root), list: [] });
+    groupMap.get(key).list.push(c);
+  }
+  const groups = [...groupMap.values()].map((g) => {
+    g.list.sort((a, b) => a.tier - b.tier || CONF_RANK[b.confidence] - CONF_RANK[a.confidence]);
+    const [main, ...others] = g.list;
+    return { root: g.root, depth: g.depth, main, others, htmlOnly: g.list.every((c) => c.engine === 'html5') };
+  });
+  groups.sort((a, b) => a.depth - b.depth || a.main.tier - b.main.tier || a.root.localeCompare(b.root));
+
+  const warnings = [];
+  const archives = files.filter((f) => ARCHIVE_RE.test(f.bl));
+  const exeCount = files.filter((f) => f.ext === 'exe').length;
+
+  const mojibake = files.filter((f) => MOJIBAKE_RE.test(f.rel)).slice(0, 3);
+  if (mojibake.length) {
+    warnings.push({ type: 'mojibake', examples: mojibake.map((f) => f.rel) });
+  }
+  if (skippedDeep) warnings.push({ type: 'deep', count: skippedDeep });
+
+  const base = { rootName, fileCount: files.length, warnings, archiveCount: archives.length };
+
+  const real = groups.filter((g) => !g.htmlOnly);
+  const pool = real.length ? real : groups;
+  if (pool.length === 0) {
+    if (archives.length && exeCount === 0) {
+      return { ...base, status: 'unextracted', groups: [], examples: archives.slice(0, 3).map((f) => f.rel) };
+    }
+    const status = exeCount === 1 && files.length <= 10 ? 'singleExe' : 'unknown';
+    return { ...base, status, groups: [], topExts: topExtensions(files) };
+  }
+
+  const minDepth = pool[0].depth;
+  const top = pool.filter((g) => g.depth === minDepth);
+  if (top.length > 1) {
+    return { ...base, status: 'multiple', groups: top, extraGroups: groups.filter((g) => !top.includes(g)) };
+  }
+  const mainGroup = top[0];
+  const flags = extraFlags(mainGroup, files);
+  if (flags.encrypted) warnings.push({ type: 'encrypted' });
+  if (archives.length) warnings.push({ type: 'archivesInside', count: archives.length });
+  return { ...base, status: 'ok', groups: [mainGroup], extraGroups: groups.filter((g) => g !== mainGroup) };
+}
+
+function confidenceOf(h) {
+  const f = h.flags;
+  switch (h.engine) {
+    case 'mz': case 'mv': return 'sure';
+    case 'vxace': case 'vx': case 'xp':
+      if (f.has('archive') || (f.has('data') && f.has('ini'))) return 'sure';
+      return 'likely';
+    case 'rgss': return 'likely';
+    case 'rm2k': return f.has('ldb') && f.has('lmt') ? 'sure' : 'likely';
+    case 'tyrano':
+      if (!f.has('tyranoDir')) return null;
+      return f.has('ks') ? 'sure' : 'likely';
+    case 'renpy': return f.has('renpyDir') && f.has('gameFiles') ? 'sure' : 'likely';
+    case 'nscripter':
+      if (f.has('arc') && (f.has('nscript') || f.has('txt0'))) return 'sure';
+      return 'likely';
+    case 'ags': return f.has('dat') ? 'sure' : 'likely';
+    default: return 'maybe';
+  }
+}
+
+function extraFlags(group, files) {
+  const engines = [group.main.engine, ...group.others.map((o) => o.engine)];
+  if (!engines.includes('mv') && !engines.includes('mz')) return {};
+  const rootL = lower(group.root);
+  const inRoot = (f) => rootL === '' || lower(f.rel).startsWith(rootL + '/');
+  const encrypted = files.some((f) => inRoot(f) && /^(rpgmvp|rpgmvo|rpgmvm|png_|ogg_|m4a_)$/.test(f.ext));
+  return { encrypted };
+}
+
+function topExtensions(files) {
+  const count = new Map();
+  for (const f of files) {
+    const e = f.ext || '（沒有副檔名）';
+    count.set(e, (count.get(e) || 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+}
+
+// ---- app.js
+// 畫面：選資料夾 → 呼叫 detect → 顯示結果。所有文字都用 textContent，不把檔名當 HTML。
+
+
+const $ = (id) => document.getElementById(id);
+const SHELLS = ['nwjs', 'electron', 'html5'];
+
+function el(tag, attrs, ...children) {
+  const n = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'onclick') n.addEventListener('click', v);
+      else n.setAttribute(k, v);
+    }
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return n;
+}
+
+const pathText = (p) => el('span', { class: 'path' }, p);
+const joinPath = (rootName, rel) => [rootName, rel].filter(Boolean).join('/') || '（選的那一層）';
+
+function linkList(keys, tag = 'p') {
+  return el(tag, { class: 'links' }, keys.map((k) => {
+    const l = LINKS[k];
+    return el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer' }, l.name);
+  }));
+}
+
+function toolBlock(tool) {
+  return [
+    el('p', null, el('strong', null, tool.name)),
+    linkList(tool.links),
+    el('ol', null, tool.steps.map((s) => el('li', null, s))),
+  ];
+}
+
+function winlatorTips(open) {
+  const d = el('details', open ? { open: '' } : null,
+    el('summary', null, 'Winlator 建議設定（從保守的開始，一次改一項）'),
+    el('ul', null, WINLATOR_TIPS.map((t) => el('li', null, t.text, ' ', el('span', { class: 'src' }, `（${t.source}）`)))),
+  );
+  return d;
+}
+
+function groupCard(group, rootName) {
+  const c = group.main;
+  const meta = ENGINES[c.engine];
+  const card = el('div', { class: 'card' });
+  card.append(
+    el('h2', null, meta.name, el('span', { class: 'tag' + (c.confidence === 'maybe' ? ' maybe' : '') }, CONFIDENCE_LABEL[c.confidence])),
+    el('p', null, '遊戲位置：', pathText(joinPath(rootName, group.root))),
+    el('p', null, '判斷依據：'),
+    el('ul', null, c.evidence.map((p) => el('li', null, pathText(p)))),
+  );
+  if (c.confidence === 'maybe') {
+    card.append(el('p', { class: 'note' }, '這種引擎目前只靠少數檔名判斷，可能看錯；照下面建議試不行的話，用 Winlator 最保險。'));
+  }
+  // NW.js／Electron／HTML5 是外殼，MV、Tyrano 本來就裝在裡面，不列出來免得混淆
+  const others = group.others.filter((o) => !SHELLS.includes(o.engine));
+  if (others.length) {
+    card.append(el('p', { class: 'note' }, '同一個資料夾也有：',
+      others.map((o, i) => [i ? '、' : '', ENGINES[o.engine].name]), '（判斷時以上面那個為準）'));
+  }
+  if (meta.note) card.append(el('p', { class: 'note' }, meta.note));
+
+  card.append(el('h3', null, 'Android 平板上用什麼'));
+  card.append(...toolBlock(meta.android));
+  if (meta.alt) {
+    card.append(el('p', null, '備案：', el('strong', null, meta.alt.name), '　', linkList(meta.alt.links, 'span')));
+  }
+  const usesWinlator = meta.android.winlator || (meta.alt && meta.alt.winlator);
+  if (usesWinlator) card.append(winlatorTips(Boolean(meta.android.winlator)));
+  return card;
+}
+
+function warningBox(w) {
+  switch (w.type) {
+    case 'mojibake':
+      return el('div', { class: 'warn' },
+        el('strong', null, '檔名好像是亂碼。'),
+        '日文遊戲用錯編碼解壓常會這樣，很多遊戲因此打不開。建議用 7-Zip（Windows）重新解壓；Android 可用 RARLAB 的 RAR，解壓時選日文（Shift-JIS）編碼。例如：',
+        el('ul', null, w.examples.map((p) => el('li', null, pathText(p)))));
+    case 'deep':
+      return el('div', { class: 'warn' }, `資料夾太深，有 ${w.count} 個檔案在第 8 層以下沒有檢查。如果結果不對，請直接選進遊戲資料夾再試一次。`);
+    case 'encrypted':
+      return el('div', { class: 'warn' }, '這款的圖片、音樂有加密（很常見），遊戲本身會自己解開，照樣能玩。');
+    case 'archivesInside':
+      return el('div', { class: 'warn' }, `資料夾裡還有 ${w.count} 個壓縮檔（可能是追加內容或補丁）。如果是遊戲本體的一部分，請先解壓。`);
+    default:
+      return null;
+  }
+}
+
+function render(result) {
+  const out = $('result');
+  out.replaceChildren();
+  const rootName = result.rootName || '';
+
+  if (result.status === 'empty') {
+    out.append(el('div', { class: 'card' }, '這個資料夾裡沒有檔案。請選遊戲資料夾本身。'));
+  } else if (result.status === 'tooMany') {
+    out.append(el('div', { class: 'card' }, `選的範圍太大（${result.fileCount.toLocaleString()} 個檔案）。請直接選進遊戲資料夾。`));
+  } else if (result.status === 'unextracted') {
+    out.append(el('div', { class: 'card' },
+      el('h2', null, '還沒解壓縮'),
+      el('p', null, '這個資料夾裡主要是壓縮檔，看不到遊戲本體。請先解壓縮，再選解壓出來的資料夾。'),
+      el('ul', null, result.examples.map((p) => el('li', null, pathText(p)))),
+      el('p', null, 'Windows：'), linkList(['sevenzip']),
+      el('p', null, 'Android：'), linkList(['rar']),
+      el('p', { class: 'note' }, '日文遊戲解壓時如果檔名變亂碼，選日文（Shift-JIS）編碼重解。')));
+  } else if (result.status === 'singleExe' || result.status === 'unknown') {
+    const card = el('div', { class: 'card' }, el('h2', null, '認不出來'));
+    if (result.status === 'singleExe') {
+      card.append(el('p', null, '只看到一個 exe，可能是整包打成單一執行檔的遊戲（例如用 Enigma Virtual Box 打包的 RPG Maker MV），從檔名看不出引擎。'));
+    } else {
+      card.append(el('p', null, '沒有找到認得的引擎特徵。資料夾裡最多的檔案類型：'),
+        el('ul', null, (result.topExts || []).map(([e, n]) => el('li', null, `${e}：${n} 個`))));
+    }
+    card.append(el('p', null, 'Windows 遊戲在 Android 上的通用做法是 Winlator：'), linkList(['winlator']), winlatorTips(true));
+    out.append(card);
+  } else if (result.status === 'multiple') {
+    const detail = el('div');
+    out.append(el('div', { class: 'card' },
+      el('h2', null, '這裡面好像有好幾款遊戲'),
+      el('p', null, '請按一款看建議，或直接選進那款遊戲的資料夾：'),
+      el('div', null, result.groups.map((g) => el('button', {
+        class: 'choose', type: 'button',
+        onclick: () => detail.replaceChildren(groupCard(g, rootName)),
+      }, `${joinPath(rootName, g.root)}（${ENGINES[g.main.engine].name}）`)))),
+    detail);
+  } else {
+    out.append(groupCard(result.groups[0], rootName));
+    const extra = (result.extraGroups || []).filter((g) => !g.htmlOnly);
+    if (extra.length) {
+      out.append(el('div', { class: 'card' },
+        el('p', null, '更深的資料夾裡也找到（通常是附帶的工具或追加內容）：'),
+        el('ul', null, extra.map((g) => el('li', null, pathText(joinPath(rootName, g.root)), `：${ENGINES[g.main.engine].name}`)))));
+    }
+  }
+  for (const w of result.warnings || []) {
+    const box = warningBox(w);
+    if (box) out.append(box);
+  }
+}
+
+let pickSeq = 0; // 連續選兩次時，只顯示最後一次的結果
+
+async function onPick(ev) {
+  const seq = ++pickSeq;
+  const input = ev.target;
+  const files = Array.from(input.files || []);
+  const status = $('status');
+  if (files.length === 0) {
+    status.textContent = '沒有選到檔案。如果剛剛按了取消，再選一次就好。';
+    $('result').replaceChildren();
+    return;
+  }
+  status.textContent = `正在檢查 ${files.length.toLocaleString()} 個檔案…`;
+  await new Promise((r) => setTimeout(r, 30));
+  const t0 = performance.now();
+  const byPath = new Map();
+  const entries = files.map((f) => {
+    const path = f.webkitRelativePath || f.name;
+    byPath.set(path, f);
+    return { path, get size() { return f.size; } }; // 用到才讀
+  });
+  try {
+    const result = await detect(entries, {
+      readText: (p) => { const f = byPath.get(p); return f ? f.text() : Promise.resolve(''); },
+    });
+    if (seq !== pickSeq) return;
+    render(result);
+    const ms = Math.round(performance.now() - t0);
+    status.textContent = `檢查了 ${files.length.toLocaleString()} 個檔案（${ms} 毫秒）。`;
+    document.body.dataset.result = result.status;
+  } catch (err) {
+    if (seq !== pickSeq) return;
+    status.textContent = '檢查時出錯：' + (err && err.message ? err.message : String(err));
+    document.body.dataset.result = 'error';
+  }
+  input.value = '';
+}
+
+function init() {
+  $('dataDate').textContent = DATA_DATE;
+  const input = $('pick');
+  if (!('webkitdirectory' in input)) $('unsupported').hidden = false;
+  input.addEventListener('change', onPick);
+}
+
+init();
+
+})();
+</script>
+</body>
+</html>

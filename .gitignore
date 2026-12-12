@@ -1,0 +1,10 @@
+node_modules/
+test-results/
+playwright-report/
+tests/fixtures/
+.claude/last-test.log
+.claude/
+# 手機實測截圖只留第 3 張（README 用），其他不公開
+實測/截圖/1-*.png
+實測/截圖/2-*.png
+實測/截圖/4-*.png

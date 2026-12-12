@@ -1,0 +1,197 @@
+// 畫面：選資料夾 → 呼叫 detect → 顯示結果。所有文字都用 textContent，不把檔名當 HTML。
+import { ENGINES, LINKS, WINLATOR_TIPS, CONFIDENCE_LABEL, DATA_DATE } from './engines.js';
+import { detect } from './detect.js';
+
+const $ = (id) => document.getElementById(id);
+const SHELLS = ['nwjs', 'electron', 'html5'];
+
+function el(tag, attrs, ...children) {
+  const n = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'onclick') n.addEventListener('click', v);
+      else n.setAttribute(k, v);
+    }
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return n;
+}
+
+const pathText = (p) => el('span', { class: 'path' }, p);
+const joinPath = (rootName, rel) => [rootName, rel].filter(Boolean).join('/') || '（選的那一層）';
+
+function linkList(keys, tag = 'p') {
+  return el(tag, { class: 'links' }, keys.map((k) => {
+    const l = LINKS[k];
+    return el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer' }, l.name);
+  }));
+}
+
+function toolBlock(tool) {
+  return [
+    el('p', null, el('strong', null, tool.name)),
+    linkList(tool.links),
+    el('ol', null, tool.steps.map((s) => el('li', null, s))),
+  ];
+}
+
+function winlatorTips(open) {
+  const d = el('details', open ? { open: '' } : null,
+    el('summary', null, 'Winlator 建議設定（從保守的開始，一次改一項）'),
+    el('ul', null, WINLATOR_TIPS.map((t) => el('li', null, t.text, ' ', el('span', { class: 'src' }, `（${t.source}）`)))),
+  );
+  return d;
+}
+
+function groupCard(group, rootName) {
+  const c = group.main;
+  const meta = ENGINES[c.engine];
+  const card = el('div', { class: 'card' });
+  card.append(
+    el('h2', null, meta.name, el('span', { class: 'tag' + (c.confidence === 'maybe' ? ' maybe' : '') }, CONFIDENCE_LABEL[c.confidence])),
+    el('p', null, '遊戲位置：', pathText(joinPath(rootName, group.root))),
+    el('p', null, '判斷依據：'),
+    el('ul', null, c.evidence.map((p) => el('li', null, pathText(p)))),
+  );
+  if (c.confidence === 'maybe') {
+    card.append(el('p', { class: 'note' }, '這種引擎目前只靠少數檔名判斷，可能看錯；照下面建議試不行的話，用 Winlator 最保險。'));
+  }
+  // NW.js／Electron／HTML5 是外殼，MV、Tyrano 本來就裝在裡面，不列出來免得混淆
+  const others = group.others.filter((o) => !SHELLS.includes(o.engine));
+  if (others.length) {
+    card.append(el('p', { class: 'note' }, '同一個資料夾也有：',
+      others.map((o, i) => [i ? '、' : '', ENGINES[o.engine].name]), '（判斷時以上面那個為準）'));
+  }
+  if (meta.note) card.append(el('p', { class: 'note' }, meta.note));
+
+  card.append(el('h3', null, 'Android 平板上用什麼'));
+  card.append(...toolBlock(meta.android));
+  if (meta.alt) {
+    card.append(el('p', null, '備案：', el('strong', null, meta.alt.name), '　', linkList(meta.alt.links, 'span')));
+  }
+  const usesWinlator = meta.android.winlator || (meta.alt && meta.alt.winlator);
+  if (usesWinlator) card.append(winlatorTips(Boolean(meta.android.winlator)));
+  return card;
+}
+
+function warningBox(w) {
+  switch (w.type) {
+    case 'mojibake':
+      return el('div', { class: 'warn' },
+        el('strong', null, '檔名好像是亂碼。'),
+        '日文遊戲用錯編碼解壓常會這樣，很多遊戲因此打不開。建議用 7-Zip（Windows）重新解壓；Android 可用 RARLAB 的 RAR，解壓時選日文（Shift-JIS）編碼。例如：',
+        el('ul', null, w.examples.map((p) => el('li', null, pathText(p)))));
+    case 'deep':
+      return el('div', { class: 'warn' }, `資料夾太深，有 ${w.count} 個檔案在第 8 層以下沒有檢查。如果結果不對，請直接選進遊戲資料夾再試一次。`);
+    case 'encrypted':
+      return el('div', { class: 'warn' }, '這款的圖片、音樂有加密（很常見），遊戲本身會自己解開，照樣能玩。');
+    case 'archivesInside':
+      return el('div', { class: 'warn' }, `資料夾裡還有 ${w.count} 個壓縮檔（可能是追加內容或補丁）。如果是遊戲本體的一部分，請先解壓。`);
+    default:
+      return null;
+  }
+}
+
+function render(result) {
+  const out = $('result');
+  out.replaceChildren();
+  const rootName = result.rootName || '';
+
+  if (result.status === 'empty') {
+    out.append(el('div', { class: 'card' }, '這個資料夾裡沒有檔案。請選遊戲資料夾本身。'));
+  } else if (result.status === 'tooMany') {
+    out.append(el('div', { class: 'card' }, `選的範圍太大（${result.fileCount.toLocaleString()} 個檔案）。請直接選進遊戲資料夾。`));
+  } else if (result.status === 'unextracted') {
+    out.append(el('div', { class: 'card' },
+      el('h2', null, '還沒解壓縮'),
+      el('p', null, '這個資料夾裡主要是壓縮檔，看不到遊戲本體。請先解壓縮，再選解壓出來的資料夾。'),
+      el('ul', null, result.examples.map((p) => el('li', null, pathText(p)))),
+      el('p', null, 'Windows：'), linkList(['sevenzip']),
+      el('p', null, 'Android：'), linkList(['rar']),
+      el('p', { class: 'note' }, '日文遊戲解壓時如果檔名變亂碼，選日文（Shift-JIS）編碼重解。')));
+  } else if (result.status === 'singleExe' || result.status === 'unknown') {
+    const card = el('div', { class: 'card' }, el('h2', null, '認不出來'));
+    if (result.status === 'singleExe') {
+      card.append(el('p', null, '只看到一個 exe，可能是整包打成單一執行檔的遊戲（例如用 Enigma Virtual Box 打包的 RPG Maker MV），從檔名看不出引擎。'));
+    } else {
+      card.append(el('p', null, '沒有找到認得的引擎特徵。資料夾裡最多的檔案類型：'),
+        el('ul', null, (result.topExts || []).map(([e, n]) => el('li', null, `${e}：${n} 個`))));
+    }
+    card.append(el('p', null, 'Windows 遊戲在 Android 上的通用做法是 Winlator：'), linkList(['winlator']), winlatorTips(true));
+    out.append(card);
+  } else if (result.status === 'multiple') {
+    const detail = el('div');
+    out.append(el('div', { class: 'card' },
+      el('h2', null, '這裡面好像有好幾款遊戲'),
+      el('p', null, '請按一款看建議，或直接選進那款遊戲的資料夾：'),
+      el('div', null, result.groups.map((g) => el('button', {
+        class: 'choose', type: 'button',
+        onclick: () => detail.replaceChildren(groupCard(g, rootName)),
+      }, `${joinPath(rootName, g.root)}（${ENGINES[g.main.engine].name}）`)))),
+    detail);
+  } else {
+    out.append(groupCard(result.groups[0], rootName));
+    const extra = (result.extraGroups || []).filter((g) => !g.htmlOnly);
+    if (extra.length) {
+      out.append(el('div', { class: 'card' },
+        el('p', null, '更深的資料夾裡也找到（通常是附帶的工具或追加內容）：'),
+        el('ul', null, extra.map((g) => el('li', null, pathText(joinPath(rootName, g.root)), `：${ENGINES[g.main.engine].name}`)))));
+    }
+  }
+  for (const w of result.warnings || []) {
+    const box = warningBox(w);
+    if (box) out.append(box);
+  }
+}
+
+let pickSeq = 0; // 連續選兩次時，只顯示最後一次的結果
+
+async function onPick(ev) {
+  const seq = ++pickSeq;
+  const input = ev.target;
+  const files = Array.from(input.files || []);
+  const status = $('status');
+  if (files.length === 0) {
+    status.textContent = '沒有選到檔案。如果剛剛按了取消，再選一次就好。';
+    $('result').replaceChildren();
+    return;
+  }
+  status.textContent = `正在檢查 ${files.length.toLocaleString()} 個檔案…`;
+  await new Promise((r) => setTimeout(r, 30));
+  const t0 = performance.now();
+  const byPath = new Map();
+  const entries = files.map((f) => {
+    const path = f.webkitRelativePath || f.name;
+    byPath.set(path, f);
+    return { path, get size() { return f.size; } }; // 用到才讀
+  });
+  try {
+    const result = await detect(entries, {
+      readText: (p) => { const f = byPath.get(p); return f ? f.text() : Promise.resolve(''); },
+    });
+    if (seq !== pickSeq) return;
+    render(result);
+    const ms = Math.round(performance.now() - t0);
+    status.textContent = `檢查了 ${files.length.toLocaleString()} 個檔案（${ms} 毫秒）。`;
+    document.body.dataset.result = result.status;
+  } catch (err) {
+    if (seq !== pickSeq) return;
+    status.textContent = '檢查時出錯：' + (err && err.message ? err.message : String(err));
+    document.body.dataset.result = 'error';
+  }
+  input.value = '';
+}
+
+function init() {
+  $('dataDate').textContent = DATA_DATE;
+  const input = $('pick');
+  if (!('webkitdirectory' in input)) $('unsupported').hidden = false;
+  input.addEventListener('change', onPick);
+}
+
+init();

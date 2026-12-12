@@ -1,0 +1,299 @@
+// 判斷邏輯：輸入檔案路徑清單，輸出判斷結果。不碰畫面、不連網。
+// entries: [{ path: 'Game/www/js/rpg_core.js', size: 123 }]，path 就是 webkitRelativePath（第一段是選的資料夾名稱）。
+// size 只在需要時才讀（Android 上讀每個檔的大小都要問系統一次，3 萬個檔會卡好幾分鐘）。
+// options.readText(path)：讀小文字檔（只有 RPG Maker XP／VX／VX Ace 分版本時讀 Game.ini）。
+
+import { ENGINES } from './engines.js';
+
+export const LIMITS = { maxDepth: 8, maxFiles: 200000, maxIniBytes: 65536 };
+
+const CONF_RANK = { sure: 3, likely: 2, maybe: 1 };
+const ARCHIVE_RE = /\.(zip|rar|7z|lzh|lha|tar|gz|tgz|cab)$|\.part\d+\.rar$|\.r\d\d$|\.(7z|zip)\.\d{3}$/;
+const MOJIBAKE_RE = /[�\u0080-\u009F─-▟]|[ƒ‚][\x40-\xFF]/;
+const SHELL_DIRS = ['www', 'resources/app', 'package.nw'];
+
+// 只把 A–Z 轉小寫，字串長度不變，切字串時原文和小寫的位置才對得上。
+const lower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const parent = (d) => { const i = d.lastIndexOf('/'); return i < 0 ? '' : d.slice(0, i); };
+const baseOf = (p) => p.slice(p.lastIndexOf('/') + 1);
+const extOf = (b) => { const i = b.lastIndexOf('.'); return i <= 0 ? '' : b.slice(i + 1); };
+const depthOf = (d) => (d === '' ? 0 : d.split('/').length);
+const endsWithDir = (dl, name) => dl === name || dl.endsWith('/' + name);
+
+// www（MV）、resources/app（Electron）、package.nw（NW.js）往上一層才是遊戲資料夾
+function gameRoot(d) {
+  const dl = lower(d);
+  for (const s of SHELL_DIRS) {
+    if (dl === s) return '';
+    if (dl.endsWith('/' + s)) return d.slice(0, d.length - s.length - 1);
+  }
+  return d;
+}
+
+// 回傳 dir 裡名為 seg 的那層「之前」的路徑；沒有就回傳 null。
+// last=true 找最後一個（上層資料夾剛好也叫 Game 時，才不會把根目錄算錯）
+function prefixBefore(d, seg, last = false) {
+  const parts = d.split('/');
+  const i = last ? parts.map(lower).lastIndexOf(seg) : parts.findIndex((p) => lower(p) === seg);
+  return i < 0 ? null : parts.slice(0, i).join('/');
+}
+
+function normalize(entries) {
+  let rootName = '';
+  const files = [];
+  for (const e of entries) {
+    const raw = String(e.path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!raw) continue;
+    const slash = raw.indexOf('/');
+    let rel = raw;
+    if (slash >= 0) {
+      if (!rootName) rootName = raw.slice(0, slash);
+      rel = raw.slice(slash + 1);
+    }
+    if (!rel) continue;
+    const dir = parent(rel);
+    const base = baseOf(rel);
+    const bl = lower(base);
+    files.push({ path: raw, rel, dir, dl: lower(dir), base, bl, ext: extOf(bl), src: e });
+  }
+  return { rootName, files };
+}
+
+export async function detect(entries, options = {}) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (list.length === 0) return { status: 'empty', fileCount: 0, groups: [], warnings: [] };
+  if (list.length > LIMITS.maxFiles) {
+    return { status: 'tooMany', fileCount: list.length, groups: [], warnings: [] };
+  }
+
+  const { rootName, files } = normalize(list);
+  const dirFiles = new Map(); // dl -> [file]
+  let skippedDeep = 0;
+  for (const f of files) {
+    if (!dirFiles.has(f.dl)) dirFiles.set(f.dl, []);
+    dirFiles.get(f.dl).push(f);
+  }
+  const hasExeIn = (dl) => (dirFiles.get(dl) || []).some((x) => x.ext === 'exe');
+  const sameStemExe = (f) => {
+    const stem = f.bl.slice(0, f.bl.length - f.ext.length - 1);
+    return (dirFiles.get(f.dl) || []).some((x) => x.bl === stem + '.exe');
+  };
+
+  // 收集線索：key = 引擎|遊戲資料夾
+  const hits = new Map();
+  const hit = (engine, root, flag, f) => {
+    const key = engine + '|' + lower(root);
+    let h = hits.get(key);
+    if (!h) { h = { engine, root, flags: new Set(), evidence: [] }; hits.set(key, h); }
+    h.flags.add(flag);
+    if (f && h.evidence.length < 3 && !h.evidence.includes(f.rel)) h.evidence.push(f.rel);
+  };
+  const iniByRoot = new Map(); // lower(root) -> file
+
+  for (const f of files) {
+    if (depthOf(f.dir) >= LIMITS.maxDepth) { skippedDeep++; continue; }
+    const { bl, ext, dir, dl } = f;
+
+    // RPG Maker MV／MZ
+    if ((bl === 'rmmz_core.js' || bl === 'rpg_core.js') && endsWithDir(dl, 'js')) {
+      hit(bl === 'rmmz_core.js' ? 'mz' : 'mv', gameRoot(parent(dir)), 'core', f);
+    }
+    // RPG Maker XP／VX／VX Ace
+    if (ext === 'rgss3a') hit('vxace', dir, 'archive', f);
+    if (ext === 'rgss2a') hit('vx', dir, 'archive', f);
+    if (ext === 'rgssad') hit('xp', dir, 'archive', f);
+    if (endsWithDir(dl, 'data')) {
+      if (ext === 'rvdata2') hit('vxace', parent(dir), 'data', f);
+      else if (ext === 'rvdata') hit('vx', parent(dir), 'data', f);
+      else if (ext === 'rxdata') hit('xp', parent(dir), 'data', f);
+    }
+    if (bl === 'game.ini' && (Number(f.src.size) || 0) <= LIMITS.maxIniBytes) iniByRoot.set(dl, f);
+    // RPG Maker 2000／2003
+    if (bl === 'rpg_rt.ldb') hit('rm2k', dir, 'ldb', f);
+    if (bl === 'rpg_rt.lmt') hit('rm2k', dir, 'lmt', f);
+    // Wolf RPG
+    if (bl === 'data.wolf') hit('wolf', dir, 'wolf', f);
+    else if (ext === 'wolf' && endsWithDir(dl, 'data')) hit('wolf', parent(dir), 'wolf', f);
+    if (endsWithDir(dl, 'data/basicdata')) hit('wolf', parent(parent(dir)), 'basic', f);
+    // Tyrano
+    {
+      const p = prefixBefore(dir, 'tyrano');
+      if (p !== null) hit('tyrano', gameRoot(p), 'tyranoDir', f);
+    }
+    if (ext === 'ks' && endsWithDir(dl, 'data/scenario')) {
+      const p = parent(parent(dir));
+      const key = 'tyrano|' + lower(gameRoot(p));
+      if (hits.has(key)) hits.get(key).flags.add('ks');
+      else (f._ksRoots ||= []).push(gameRoot(p));
+    }
+    // Ren'Py
+    if (['py', 'pyc', 'pyo', 'rpy', 'rpyc'].includes(ext)) {
+      const p = prefixBefore(dir, 'renpy', true);
+      if (p !== null) hit('renpy', p, 'renpyDir', f);
+    }
+    if (['rpa', 'rpyc', 'rpy'].includes(ext)) {
+      const p = prefixBefore(dir, 'game', true);
+      if (p !== null) hit('renpy', p, 'gameFiles', f);
+    }
+    // NScripter
+    if (bl === 'nscript.dat') hit('nscripter', dir, 'nscript', f);
+    if (bl === '0.txt' || bl === '00.txt') (f._txt0 = true);
+    if (ext === 'nsa' || ext === 'sar' || ext === 'ns2') hit('nscripter', dir, 'arc', f);
+    // AGS
+    if (bl === 'ac2game.dat' || bl === 'agsgame.dat') hit('ags', dir, 'dat', f);
+    if (ext === 'ags') hit('ags', dir, 'ags', f);
+    // 第二階段的引擎（最多「疑似」）
+    if (ext === 'xp3') hit('kirikiri', dir, 'xp3', f);
+    if (bl === 'scene.pck' || bl === 'siglusengine.exe') hit('siglus', dir, 'siglus', f);
+    if (bl === 'seen.txt' || bl === 'reallive.exe') hit('reallive', dir, 'reallive', f);
+    if (bl === 'bgi.exe' || bl === 'sysgrp.arc') hit('bgi', dir, 'bgi', f);
+    if (bl === 'cs2.exe') hit('catsystem2', dir, 'exe', f);
+    if (ext === 'int' && hasExeIn(dl)) hit('catsystem2', dir, 'int', f);
+    if (ext === 'pfs' || /\.pfs\.\d+$/.test(bl)) hit('artemis', dir, 'pfs', f);
+    if (ext === 'ypf') hit('yuris', dir, 'ypf', f);
+    if (ext === 'pack' && endsWithDir(dl, 'gamedata')) hit('qlie', parent(dir), 'pack', f);
+    if (bl === 'data.dts' || bl === 'runtime.rts') hit('srpg', dir, 'srpg', f);
+    if (bl === 'c2runtime.js' || bl === 'c3runtime.js') {
+      hit('construct', gameRoot(endsWithDir(dl, 'scripts') ? parent(dir) : dir), 'runtime', f);
+    }
+    if (bl === 'data.win') hit('gamemaker', dir, 'win', f);
+    if (ext === 'pck' && sameStemExe(f)) hit('godot', dir, 'pck', f);
+    if (ext === 'swf') hit('flash', dir, 'swf', f);
+    if (bl === 'unityplayer.dll') hit('unity', dir, 'dll', f);
+    if (/_data$/.test(dl) && (bl === 'globalgamemanagers' || bl === 'data.unity3d' || ext === 'assets')) {
+      hit('unity', parent(dir), 'dataDir', f);
+    }
+    if (ext === 'pak' && endsWithDir(dl, 'content/paks')) hit('unreal', parent(parent(parent(dir))), 'pak', f);
+    if (bl === 'app.asar' && endsWithDir(dl, 'resources')) hit('electron', parent(dir), 'asar', f);
+    if (bl === 'package.json' && endsWithDir(dl, 'resources/app')) hit('electron', gameRoot(dir), 'app', f);
+    if (bl === 'nw.pak' || bl === 'nw.dll' || bl === 'nw_elf.dll') hit('nwjs', dir, 'runtime', f);
+    if (bl === 'index.html' && depthOf(dir) <= 2) hit('html5', gameRoot(dir), 'index', f);
+  }
+
+  // Tyrano 的 .ks 可能比 tyrano/ 先掃到，補標記
+  for (const f of files) {
+    if (!f._ksRoots) continue;
+    for (const r of f._ksRoots) { const h = hits.get('tyrano|' + lower(r)); if (h) h.flags.add('ks'); }
+  }
+  // NScripter：0.txt 要搭配封包才算
+  for (const f of files) {
+    if (!f._txt0) continue;
+    const h = hits.get('nscripter|' + f.dl);
+    if (h) { h.flags.add('txt0'); if (h.evidence.length < 3) h.evidence.push(f.rel); }
+  }
+
+  // RPG Maker XP／VX／VX Ace：Game.ini 的 Library= 輔助判斷（只在本機讀這一個小檔）
+  if (typeof options.readText === 'function') {
+    for (const [rootKey, ini] of iniByRoot) {
+      const already = ['vxace', 'vx', 'xp'].some((e) => hits.has(e + '|' + rootKey));
+      if (!already && !hasExeIn(rootKey)) continue;
+      let text = '';
+      try { text = String(await options.readText(ini.path)); } catch { continue; }
+      const m = /^\s*Library\s*=\s*.*?RGSS(\d)/im.exec(text);
+      if (!m) continue;
+      const engine = { 1: 'xp', 2: 'vx', 3: 'vxace' }[m[1]] || 'rgss';
+      hit(engine, ini.dir, 'ini', ini);
+    }
+  }
+
+  // 每個線索算把握程度；不夠的丟掉
+  const candidates = [];
+  for (const h of hits.values()) {
+    const conf = confidenceOf(h);
+    if (!conf) continue;
+    const meta = ENGINES[h.engine];
+    candidates.push({
+      engine: h.engine,
+      root: h.root,
+      confidence: meta && meta.phase1 ? conf : 'maybe',
+      evidence: h.evidence,
+      tier: meta ? meta.tier : 99,
+    });
+  }
+
+  // 依遊戲資料夾分組，同一組再套引擎優先順序
+  const groupMap = new Map();
+  for (const c of candidates) {
+    const key = lower(c.root);
+    if (!groupMap.has(key)) groupMap.set(key, { root: c.root, depth: depthOf(c.root), list: [] });
+    groupMap.get(key).list.push(c);
+  }
+  const groups = [...groupMap.values()].map((g) => {
+    g.list.sort((a, b) => a.tier - b.tier || CONF_RANK[b.confidence] - CONF_RANK[a.confidence]);
+    const [main, ...others] = g.list;
+    return { root: g.root, depth: g.depth, main, others, htmlOnly: g.list.every((c) => c.engine === 'html5') };
+  });
+  groups.sort((a, b) => a.depth - b.depth || a.main.tier - b.main.tier || a.root.localeCompare(b.root));
+
+  const warnings = [];
+  const archives = files.filter((f) => ARCHIVE_RE.test(f.bl));
+  const exeCount = files.filter((f) => f.ext === 'exe').length;
+
+  const mojibake = files.filter((f) => MOJIBAKE_RE.test(f.rel)).slice(0, 3);
+  if (mojibake.length) {
+    warnings.push({ type: 'mojibake', examples: mojibake.map((f) => f.rel) });
+  }
+  if (skippedDeep) warnings.push({ type: 'deep', count: skippedDeep });
+
+  const base = { rootName, fileCount: files.length, warnings, archiveCount: archives.length };
+
+  const real = groups.filter((g) => !g.htmlOnly);
+  const pool = real.length ? real : groups;
+  if (pool.length === 0) {
+    if (archives.length && exeCount === 0) {
+      return { ...base, status: 'unextracted', groups: [], examples: archives.slice(0, 3).map((f) => f.rel) };
+    }
+    const status = exeCount === 1 && files.length <= 10 ? 'singleExe' : 'unknown';
+    return { ...base, status, groups: [], topExts: topExtensions(files) };
+  }
+
+  const minDepth = pool[0].depth;
+  const top = pool.filter((g) => g.depth === minDepth);
+  if (top.length > 1) {
+    return { ...base, status: 'multiple', groups: top, extraGroups: groups.filter((g) => !top.includes(g)) };
+  }
+  const mainGroup = top[0];
+  const flags = extraFlags(mainGroup, files);
+  if (flags.encrypted) warnings.push({ type: 'encrypted' });
+  if (archives.length) warnings.push({ type: 'archivesInside', count: archives.length });
+  return { ...base, status: 'ok', groups: [mainGroup], extraGroups: groups.filter((g) => g !== mainGroup) };
+}
+
+function confidenceOf(h) {
+  const f = h.flags;
+  switch (h.engine) {
+    case 'mz': case 'mv': return 'sure';
+    case 'vxace': case 'vx': case 'xp':
+      if (f.has('archive') || (f.has('data') && f.has('ini'))) return 'sure';
+      return 'likely';
+    case 'rgss': return 'likely';
+    case 'rm2k': return f.has('ldb') && f.has('lmt') ? 'sure' : 'likely';
+    case 'tyrano':
+      if (!f.has('tyranoDir')) return null;
+      return f.has('ks') ? 'sure' : 'likely';
+    case 'renpy': return f.has('renpyDir') && f.has('gameFiles') ? 'sure' : 'likely';
+    case 'nscripter':
+      if (f.has('arc') && (f.has('nscript') || f.has('txt0'))) return 'sure';
+      return 'likely';
+    case 'ags': return f.has('dat') ? 'sure' : 'likely';
+    default: return 'maybe';
+  }
+}
+
+function extraFlags(group, files) {
+  const engines = [group.main.engine, ...group.others.map((o) => o.engine)];
+  if (!engines.includes('mv') && !engines.includes('mz')) return {};
+  const rootL = lower(group.root);
+  const inRoot = (f) => rootL === '' || lower(f.rel).startsWith(rootL + '/');
+  const encrypted = files.some((f) => inRoot(f) && /^(rpgmvp|rpgmvo|rpgmvm|png_|ogg_|m4a_)$/.test(f.ext));
+  return { encrypted };
+}
+
+function topExtensions(files) {
+  const count = new Map();
+  for (const f of files) {
+    const e = f.ext || '（沒有副檔名）';
+    count.set(e, (count.get(e) || 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+}
