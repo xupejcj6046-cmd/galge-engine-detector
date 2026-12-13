@@ -62,6 +62,7 @@ li { margin: 2px 0; }
 a { color: var(--accent); }
 .links a { display: inline-block; margin: 2px 12px 2px 0; font-weight: 700; }
 .note { margin: 8px 0 0; }
+.deep-note { margin: 10px 0 0; font-size: 14px; color: var(--sub); }
 .warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 3px; padding: 10px 12px; margin-top: 12px; }
 .src { color: var(--sub); font-size: 13px; }
 details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }

@@ -115,7 +115,11 @@ function warningBox(w) {
         '日文遊戲用錯編碼解壓常會這樣，很多遊戲因此打不開。建議用 7-Zip（Windows）重新解壓；Android 可用 RARLAB 的 RAR，解壓時選日文（Shift-JIS）編碼。例如：',
         el('ul', null, w.examples.map((p) => el('li', null, pathText(p)))));
     case 'deep':
-      return el('div', { class: 'warn' }, `資料夾太深，有 ${w.count} 個檔案在第 8 層以下沒有檢查。如果結果不對，請直接選進遊戲資料夾再試一次。`);
+      // 已經認出引擎時只用小字說明，不用警告框嚇人
+      if (!w.affects) {
+        return el('p', { class: 'note deep-note' }, `另外有 ${w.count.toLocaleString()} 個檔案在第 ${w.maxDepth} 層以下沒有檢查（通常是遊戲裡的素材或附帶的程式），不影響上面的判斷。`);
+      }
+      return el('div', { class: 'warn' }, `有 ${w.count.toLocaleString()} 個檔案在第 ${w.maxDepth} 層以下沒有檢查，上面的結果可能因此不準。請直接選進遊戲資料夾再試一次。`);
     case 'nativeModules':
       return null; // 已經在結果卡裡面顯示（nativeBox）
     case 'encrypted':

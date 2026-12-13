@@ -4,7 +4,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+// 很深的資料夾：d1/d2/…/dN
+export const nest = (n) => Array.from({ length: n }, (_, i) => 'd' + (i + 1)).join('/');
+export const DEEP_SETS = {
+  // 遊戲本體在第 12 層，素材再往下到第 22 層（以前 8 層的限制會漏掉）
+  'DeepGame': [`${nest(12)}/Game.exe`, `${nest(12)}/www/index.html`, `${nest(12)}/www/js/rpg_core.js`, `${nest(12)}/www/img/${nest(8)}/a.png`],
+  // 遊戲在最上層，另外有超過 32 層的雜檔：只用小字說明不影響
+  'DeepJunk': ['Game.exe', 'www/js/rpg_core.js', `extra/${nest(34)}/junk.txt`],
+  // 唯一的特徵檔在 32 層以下：要提醒結果可能不準
+  'DeepOnly': [`${nest(33)}/www/js/rpg_core.js`, 'readme.txt'],
+};
 const sets = {
+  ...DEEP_SETS,
   'FakeMV': ['Game.exe', 'package.json', 'nw.pak', 'www/index.html', 'www/js/rpg_core.js', 'www/js/plugins.js', 'www/img/pictures/a.rpgmvp', 'www/data/Map001.json'],
   'FakeWolf': ['Game.exe', 'Config.exe', 'Data.wolf', 'manual/index.html'],
   'FakeVXA': ['Game.exe', 'Game.ini', 'Game.rgss3a'],

@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { makeFixtures } from './make-fixtures.mjs';
+import { makeFixtures, nest, DEEP_SETS } from './make-fixtures.mjs';
+import { fakeZip } from './fake-zip.mjs';
 import { SAMPLES } from './archive-samples.mjs';
 import { createServer } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -36,6 +37,12 @@ async function pickArchive(page, ...names) {
   await page.locator('#pickArchive').setInputFiles(names.map((name) => ({
     name, mimeType: 'application/octet-stream', buffer: Buffer.from(SAMPLES[name], 'base64'),
   })));
+  await expect(page.locator('body')).toHaveAttribute('data-result', /.+/);
+}
+
+async function pickArchiveBuffer(page, name, buffer) {
+  await page.evaluate(() => { delete document.body.dataset.result; });
+  await page.locator('#pickArchive').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
   await expect(page.locator('body')).toHaveAttribute('data-result', /.+/);
 }
 
@@ -200,6 +207,36 @@ for (const [mode, url] of Object.entries(MODES)) {
       await expect(page.locator('body')).toHaveAttribute('data-result', 'archive-corrupt');
       await expect(result).toContainText('壞了或沒下載完整');
       await expect(result.locator('h2')).toHaveText('請先解壓縮');
+      expect(requests).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
+    test('很深的資料夾和壓縮檔：第 12 層的遊戲照樣認得；只有真的漏看才警告', async ({ page }) => {
+      const { requests, errors } = await open(page, url);
+      const result = page.locator('#result');
+      const checkDeep = async () => {
+        await expect(result).toContainText('RPG Maker MV');
+        await expect(result).toContainText(`${nest(12)}/www/js/rpg_core.js`);
+        await expect(result).not.toContainText('沒有檢查');
+      };
+      await pick(page, 'DeepGame');
+      await checkDeep();
+      await pickArchiveBuffer(page, 'DeepGame.zip', fakeZip(DEEP_SETS.DeepGame.map((p) => 'DeepGame/' + p)));
+      await checkDeep();
+      await expect(result).toContainText('沒有解壓');
+
+      for (const [name, how] of [['DeepJunk', 'folder'], ['DeepJunk', 'zip'], ['DeepOnly', 'folder'], ['DeepOnly', 'zip']]) {
+        if (how === 'folder') await pick(page, name);
+        else await pickArchiveBuffer(page, name + '.zip', fakeZip(DEEP_SETS[name]));
+        if (name === 'DeepJunk') {
+          await expect(result).toContainText('RPG Maker MV');
+          await expect(result.locator('p.note', { hasText: '1 個檔案在第 32 層以下沒有檢查' })).toContainText('不影響上面的判斷');
+          await expect(result.locator('.warn', { hasText: '沒有檢查' })).toHaveCount(0);
+        } else {
+          await expect(result).not.toContainText('RPG Maker MV');
+          await expect(result.locator('.warn', { hasText: '1 個檔案在第 32 層以下沒有檢查' })).toContainText('可能因此不準');
+        }
+      }
       expect(requests).toEqual([]);
       expect(errors).toEqual([]);
     });

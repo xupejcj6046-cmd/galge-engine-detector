@@ -5,7 +5,10 @@
 
 import { ENGINES } from './engines.js';
 
-export const LIMITS = { maxDepth: 8, maxFiles: 200000, maxIniBytes: 65536 };
+// maxDepth 不是為了速度（每個檔只看一次，實測 2,711 個檔 18 毫秒），只防惡意壓縮檔塞上萬層的路徑時，
+// 後面往上找遊戲資料夾要跑上萬次；檔案數靠 maxFiles、壓縮檔目錄大小靠 archive.js 的上限。
+// 32 層夠放「上層資料夾／遊戲資料夾／www／img／…」這類深包裝。
+export const LIMITS = { maxDepth: 32, maxFiles: 200000, maxIniBytes: 65536 };
 
 const CONF_RANK = { sure: 3, likely: 2, maybe: 1 };
 const ARCHIVE_RE = /\.(zip|rar|7z|lzh|lha|tar|gz|tgz|cab)$|\.part\d+\.rar$|\.r\d\d$|\.(7z|zip)\.\d{3}$/;
@@ -18,6 +21,8 @@ const parent = (d) => { const i = d.lastIndexOf('/'); return i < 0 ? '' : d.slic
 const baseOf = (p) => p.slice(p.lastIndexOf('/') + 1);
 const extOf = (b) => { const i = b.lastIndexOf('.'); return i <= 0 ? '' : b.slice(i + 1); };
 const depthOf = (d) => (d === '' ? 0 : d.split('/').length);
+// 有沒有到 n 層：數到第 n 個就停，超長的惡意路徑也不用整條切開
+const atLeastDepth = (d, n) => { if (d === '') return n <= 0; let c = 1; for (let i = d.indexOf('/'); i >= 0 && c < n; i = d.indexOf('/', i + 1)) c++; return c >= n; };
 const endsWithDir = (dl, name) => dl === name || dl.endsWith('/' + name);
 
 // www（MV）、resources/app（Electron）、package.nw（NW.js）往上一層才是遊戲資料夾
@@ -91,7 +96,7 @@ export async function detect(entries, options = {}) {
   const iniByRoot = new Map(); // lower(root) -> file
 
   for (const f of files) {
-    if (depthOf(f.dir) >= LIMITS.maxDepth) { skippedDeep++; f.deep = true; continue; }
+    if (atLeastDepth(f.dir, LIMITS.maxDepth)) { skippedDeep++; f.deep = true; continue; }
     const { bl, ext, dir, dl } = f;
 
     // RPG Maker MV／MZ
@@ -240,12 +245,16 @@ export async function detect(entries, options = {}) {
   if (mojibake.length) {
     warnings.push({ type: 'mojibake', examples: mojibake.map((f) => f.rel) });
   }
-  if (skippedDeep) warnings.push({ type: 'deep', count: skippedDeep });
+  // affects：沒檢查到的檔會不會改變答案。太深的檔頂多是更深一層的附帶遊戲，
+  // 已經認出（不是只有 index.html）就不影響；什麼都沒認出來才可能是因為漏看。
+  const deepWarn = skippedDeep ? { type: 'deep', count: skippedDeep, maxDepth: LIMITS.maxDepth, affects: true } : null;
+  if (deepWarn) warnings.push(deepWarn);
 
   const base = { rootName, fileCount: files.length, warnings, archiveCount: archives.length };
 
   const real = groups.filter((g) => !g.htmlOnly);
   const pool = real.length ? real : groups;
+  if (deepWarn) deepWarn.affects = real.length === 0;
   if (pool.length === 0) {
     if (archives.length && exeCount === 0) {
       return { ...base, status: 'unextracted', groups: [], examples: archives.slice(0, 3).map((f) => f.rel) };

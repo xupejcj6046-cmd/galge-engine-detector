@@ -158,11 +158,63 @@ test('壞資料：空路徑、沒有 size、不是陣列', async () => {
   assert.equal(main(r).engine, 'mv');
 });
 
-test('太深的檔案不檢查，並提示', async () => {
-  const deep = 'a/b/c/d/e/f/g/h/i/js/rpg_core.js';
-  const r = await detect(E(deep));
+const nest = (n) => Array.from({ length: n }, (_, i) => 'd' + (i + 1)).join('/');
+
+test('特徵檔在第 10～20 層：照樣認得，也不出「太深」提示', async () => {
+  for (const n of [10, 15, 20]) { // 素材再往下 8 層，最深到第 28 層
+    const r = await detect(E(`${nest(n)}/www/js/rpg_core.js`, `${nest(n)}/Game.exe`, `${nest(n)}/www/img/a/b/c/d/e/f/x.png`));
+    assert.equal(r.status, 'ok', `第 ${n} 層`);
+    assert.equal(main(r).engine, 'mv');
+    assert.equal(r.groups[0].root, nest(n));
+    assert.ok(!r.warnings.some((w) => w.type === 'deep'), `第 ${n} 層不該提示`);
+  }
+});
+
+test('真的太深（超過 32 層）才不檢查：已認出引擎時標記不影響結果', async () => {
+  const r = await detect(E('www/js/rpg_core.js', 'Game.exe', `${nest(40)}/junk.png`, `${nest(33)}/x.txt`));
+  assert.equal(main(r).engine, 'mv');
+  const w = r.warnings.find((x) => x.type === 'deep');
+  assert.deepEqual(w, { type: 'deep', count: 2, maxDepth: 32, affects: false });
+});
+
+test('真的太深而且什麼都沒認出來（或只有 index.html）：標記可能影響結果', async () => {
+  const r = await detect(E(`${nest(40)}/js/rpg_core.js`));
   assert.notEqual(r.status, 'ok');
-  assert.ok(r.warnings.some((w) => w.type === 'deep'));
+  assert.equal(r.warnings.find((x) => x.type === 'deep').affects, true);
+  const h = await detect(E('index.html', `${nest(40)}/js/rpg_core.js`));
+  assert.equal(main(h).engine, 'html5');
+  assert.equal(h.warnings.find((x) => x.type === 'deep').affects, true);
+});
+
+test('剛好 31 層的資料夾還檢查，32 層開始不檢查', async () => {
+  const ok = await detect(E(`${nest(31)}/Data.wolf`));
+  assert.equal(main(ok).engine, 'wolf');
+  assert.ok(!ok.warnings.some((w) => w.type === 'deep'));
+  const no = await detect(E(`${nest(32)}/Data.wolf`));
+  assert.notEqual(no.status, 'ok');
+  assert.equal(no.warnings.find((w) => w.type === 'deep').count, 1);
+});
+
+test('惡意的超長路徑（每個 5 萬層）：直接跳過，不會卡', async () => {
+  const evil = 'x/'.repeat(50000);
+  const list = E('www/js/rpg_core.js');
+  for (let i = 0; i < 200; i++) list.push({ path: `G/${evil}f${i}.png`, size: 1 });
+  const t0 = performance.now();
+  const r = await detect(list);
+  const ms = performance.now() - t0;
+  assert.equal(main(r).engine, 'mv');
+  assert.equal(r.warnings.find((w) => w.type === 'deep').count, 200);
+  assert.ok(ms < 1000, `花了 ${ms} 毫秒`);
+});
+
+test('效能：3 萬個檔、每個都在 30 層深，1 秒內判完', async () => {
+  const list = E(`${nest(25)}/js/rmmz_core.js`, `${nest(25)}/Game.exe`);
+  for (let d = 0; d < 300; d++) for (let i = 0; i < 100; i++) list.push({ path: `G/${nest(28)}/img${d}/f${i}.png`, size: 1 });
+  const t0 = performance.now();
+  const r = await detect(list);
+  const ms = performance.now() - t0;
+  assert.equal(main(r).engine, 'mz');
+  assert.ok(ms < 1000, `花了 ${ms} 毫秒`);
 });
 
 test('超過 20 萬個檔：請選小一點', async () => {
@@ -235,7 +287,7 @@ test('單一 exe：只讀那一個 exe 的大小，換算成 MB', async () => {
 
 test('附帶的子遊戲、太深的檔：不算在主遊戲的原生模組裡；好幾款時每款都有自己的標記', async () => {
   const r = await detect(E('www/js/rpg_core.js', 'Game.exe', 'Tools/Launcher/resources/app.asar', 'Tools/Launcher/x.node',
-    'a/b/c/d/e/f/g/h/deep.node'));
+    `${nest(33)}/deep.node`));
   assert.equal(main(r).engine, 'mv');
   assert.ok(!r.warnings.some((x) => x.type === 'nativeModules'));
   const m = await detect(E('A/www/js/rpg_core.js', 'A/lib/greenworks-win64.node', 'B/RPG_RT.ldb', 'B/RPG_RT.lmt'));

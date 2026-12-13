@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5nqLAxcp+PMn3vLrtMbvC9koYoyPBmQdIIyU+TBpjqM='; style-src 'sha256-jWci+IH56exnmNe8Ccw7sjPxN0sF1mIMq2BtxvcP5bU='; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/rxwphsnT6EFbT5zDKmi4/+XePJCfHqlzucfz86V7HY='; style-src 'sha256-IfJs2Y5g+aPQM4m3GZiAluXRusjbA2IbZxbZUUwERuA='; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>黃油引擎辨識小幫手</title>
 <style>
 :root {
@@ -71,6 +71,7 @@ li { margin: 2px 0; }
 a { color: var(--accent); }
 .links a { display: inline-block; margin: 2px 12px 2px 0; font-weight: 700; }
 .note { margin: 8px 0 0; }
+.deep-note { margin: 10px 0 0; font-size: 14px; color: var(--sub); }
 .warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 3px; padding: 10px 12px; margin-top: 12px; }
 .src { color: var(--sub); font-size: 13px; }
 details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
@@ -260,7 +261,10 @@ const CONFIDENCE_LABEL = { sure: '確定', likely: '很可能', maybe: '疑似' 
 // options.readText(path)：讀小文字檔（只有 RPG Maker XP／VX／VX Ace 分版本時讀 Game.ini）。
 
 
-const LIMITS = { maxDepth: 8, maxFiles: 200000, maxIniBytes: 65536 };
+// maxDepth 不是為了速度（每個檔只看一次，實測 2,711 個檔 18 毫秒），只防惡意壓縮檔塞上萬層的路徑時，
+// 後面往上找遊戲資料夾要跑上萬次；檔案數靠 maxFiles、壓縮檔目錄大小靠 archive.js 的上限。
+// 32 層夠放「上層資料夾／遊戲資料夾／www／img／…」這類深包裝。
+const LIMITS = { maxDepth: 32, maxFiles: 200000, maxIniBytes: 65536 };
 
 const CONF_RANK = { sure: 3, likely: 2, maybe: 1 };
 const ARCHIVE_RE = /\.(zip|rar|7z|lzh|lha|tar|gz|tgz|cab)$|\.part\d+\.rar$|\.r\d\d$|\.(7z|zip)\.\d{3}$/;
@@ -273,6 +277,8 @@ const parent = (d) => { const i = d.lastIndexOf('/'); return i < 0 ? '' : d.slic
 const baseOf = (p) => p.slice(p.lastIndexOf('/') + 1);
 const extOf = (b) => { const i = b.lastIndexOf('.'); return i <= 0 ? '' : b.slice(i + 1); };
 const depthOf = (d) => (d === '' ? 0 : d.split('/').length);
+// 有沒有到 n 層：數到第 n 個就停，超長的惡意路徑也不用整條切開
+const atLeastDepth = (d, n) => { if (d === '') return n <= 0; let c = 1; for (let i = d.indexOf('/'); i >= 0 && c < n; i = d.indexOf('/', i + 1)) c++; return c >= n; };
 const endsWithDir = (dl, name) => dl === name || dl.endsWith('/' + name);
 
 // www（MV）、resources/app（Electron）、package.nw（NW.js）往上一層才是遊戲資料夾
@@ -346,7 +352,7 @@ async function detect(entries, options = {}) {
   const iniByRoot = new Map(); // lower(root) -> file
 
   for (const f of files) {
-    if (depthOf(f.dir) >= LIMITS.maxDepth) { skippedDeep++; f.deep = true; continue; }
+    if (atLeastDepth(f.dir, LIMITS.maxDepth)) { skippedDeep++; f.deep = true; continue; }
     const { bl, ext, dir, dl } = f;
 
     // RPG Maker MV／MZ
@@ -495,12 +501,16 @@ async function detect(entries, options = {}) {
   if (mojibake.length) {
     warnings.push({ type: 'mojibake', examples: mojibake.map((f) => f.rel) });
   }
-  if (skippedDeep) warnings.push({ type: 'deep', count: skippedDeep });
+  // affects：沒檢查到的檔會不會改變答案。太深的檔頂多是更深一層的附帶遊戲，
+  // 已經認出（不是只有 index.html）就不影響；什麼都沒認出來才可能是因為漏看。
+  const deepWarn = skippedDeep ? { type: 'deep', count: skippedDeep, maxDepth: LIMITS.maxDepth, affects: true } : null;
+  if (deepWarn) warnings.push(deepWarn);
 
   const base = { rootName, fileCount: files.length, warnings, archiveCount: archives.length };
 
   const real = groups.filter((g) => !g.htmlOnly);
   const pool = real.length ? real : groups;
+  if (deepWarn) deepWarn.affects = real.length === 0;
   if (pool.length === 0) {
     if (archives.length && exeCount === 0) {
       return { ...base, status: 'unextracted', groups: [], examples: archives.slice(0, 3).map((f) => f.rel) };
@@ -1694,7 +1704,11 @@ function warningBox(w) {
         '日文遊戲用錯編碼解壓常會這樣，很多遊戲因此打不開。建議用 7-Zip（Windows）重新解壓；Android 可用 RARLAB 的 RAR，解壓時選日文（Shift-JIS）編碼。例如：',
         el('ul', null, w.examples.map((p) => el('li', null, pathText(p)))));
     case 'deep':
-      return el('div', { class: 'warn' }, `資料夾太深，有 ${w.count} 個檔案在第 8 層以下沒有檢查。如果結果不對，請直接選進遊戲資料夾再試一次。`);
+      // 已經認出引擎時只用小字說明，不用警告框嚇人
+      if (!w.affects) {
+        return el('p', { class: 'note deep-note' }, `另外有 ${w.count.toLocaleString()} 個檔案在第 ${w.maxDepth} 層以下沒有檢查（通常是遊戲裡的素材或附帶的程式），不影響上面的判斷。`);
+      }
+      return el('div', { class: 'warn' }, `有 ${w.count.toLocaleString()} 個檔案在第 ${w.maxDepth} 層以下沒有檢查，上面的結果可能因此不準。請直接選進遊戲資料夾再試一次。`);
     case 'nativeModules':
       return null; // 已經在結果卡裡面顯示（nativeBox）
     case 'encrypted':
