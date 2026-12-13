@@ -13,6 +13,16 @@ export const DEEP_SETS = {
   'DeepJunk': ['Game.exe', 'www/js/rpg_core.js', `extra/${nest(34)}/junk.txt`],
   // 唯一的特徵檔在 32 層以下：要提醒結果可能不準
   'DeepOnly': [`${nest(33)}/www/js/rpg_core.js`, 'readme.txt'],
+  // 下面幾個照常見的下載包法：作品編號／作品編號／版本／Game 包好幾層，再混附帶檔
+  'DeepElectronMV': ['RJ000001/RJ000001/ver1.02/Game/Game.exe', 'RJ000001/RJ000001/ver1.02/Game/resources/app/package.json',
+    'RJ000001/RJ000001/ver1.02/Game/resources/app/www/js/rpg_core.js', `RJ000001/RJ000001/ver1.02/Game/resources/app/www/img/${nest(10)}/a.png`,
+    'RJ000001/RJ000001/特典/omake.swf'],
+  'DeepUnity': ['RJ000002/RJ000002/Game/Game.exe', 'RJ000002/RJ000002/Game/UnityPlayer.dll', 'RJ000002/RJ000002/Game/Game_Data/globalgamemanagers',
+    'RJ000002/RJ000002/Game/Game_Data/StreamingAssets/omake/omake.swf', 'RJ000002/RJ000002/Game/Game_Data/StreamingAssets/web/index.html'],
+  'DeepRenpy': ['RJ000003/Game/Game.exe', 'RJ000003/Game/renpy/__init__.py', 'RJ000003/Game/renpy/common/00start.rpy',
+    'RJ000003/Game/game/archive.rpa', 'RJ000003/Game/game/tl/chinese/script.rpyc'],
+  // 超過 10 個檔才不會被當成「單一 exe 打包」
+  'DeepUnknown': [`RJ000004/${nest(6)}/Game.exe`, ...Array.from({ length: 12 }, (_, i) => `RJ000004/${nest(6)}/data/f${i}.dat`)],
 };
 const sets = {
   ...DEEP_SETS,

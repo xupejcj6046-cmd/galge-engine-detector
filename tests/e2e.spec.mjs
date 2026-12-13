@@ -241,6 +241,36 @@ for (const [mode, url] of Object.entries(MODES)) {
       expect(errors).toEqual([]);
     });
 
+    test("很深的下載包：Electron 包 MV、Unity 附帶檔、外層叫 Game 的 Ren'Py 都認對；認不出來就列線索", async ({ page }) => {
+      const { requests, errors } = await open(page, url);
+      const result = page.locator('#result');
+      const expectMain = [
+        ['DeepElectronMV', 'RPG Maker MV', 'RJ000001/RJ000001/ver1.02/Game', 'Flash'],
+        ['DeepUnity', 'Unity', 'RJ000002/RJ000002/Game', 'Flash'],
+        ['DeepRenpy', "Ren'Py", 'RJ000003/Game', null],
+      ];
+      for (const [name, engine, root, extra] of expectMain) {
+        for (const how of ['folder', 'zip']) {
+          if (how === 'folder') await pick(page, name);
+          else await pickArchiveBuffer(page, name + '.zip', fakeZip(DEEP_SETS[name]));
+          await expect(result.locator('.card h2').first(), `${name} ${how}`).toContainText(engine);
+          await expect(result.locator('.card').first()).toContainText(root);
+          if (extra) await expect(result).toContainText('其他資料夾裡也找到');
+          await expect(result).not.toContainText('好幾款遊戲');
+        }
+      }
+      for (const how of ['folder', 'zip']) {
+        if (how === 'folder') await pick(page, 'DeepUnknown');
+        else await pickArchiveBuffer(page, 'DeepUnknown.zip', fakeZip(DEEP_SETS.DeepUnknown));
+        await expect(result).toContainText('認不出來');
+        await expect(result).toContainText('不亂猜');
+        await expect(result).toContainText(`${nest(6)}/Game.exe`);
+        await expect(result).toContainText('dat：12 個');
+      }
+      expect(requests).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
     test('兩款遊戲：可以分別點開', async ({ page }) => {
       await open(page, url);
       await pick(page, 'TwoGames');

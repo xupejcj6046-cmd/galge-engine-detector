@@ -317,3 +317,143 @@ test('效能：200 款 MV 共 3 萬個檔，原生模組標記也在 1 秒內算
   assert.ok(r.groups.every((g) => g.native.length === 1 && g.www === true));
   assert.ok(ms < 1000, `花了 ${Math.round(ms)} 毫秒`);
 });
+
+// ---- 很深的實際結構（照 DLsite 這類下載解壓後常見的包法，全部是自己編的假路徑） ----
+// 外面包好幾層：作品編號／作品編號／版本／製品版／遊戲資料夾，遊戲本體在第 5 層，素材再往下
+const W = 'RJ000001/RJ000001/ver1.02/製品版/Game';
+const under = (root, list) => list.map((p) => `${root}/${p}`);
+const deepAssets = (root, n = 20) => Array.from({ length: n }, (_, i) => `${root}/www/img/pictures/ev/${nest(6)}/p${i}.png`);
+
+const DEEP_CASES = [
+  { name: 'RPG Maker MV（NW.js 外殼、特典資料夾有零散 swf）', engine: 'mv', root: W,
+    paths: [...under(W, ['Game.exe', 'nw.dll', 'package.json', 'www/index.html', 'www/js/rpg_core.js', 'www/js/plugins.js']),
+      ...deepAssets(W), 'RJ000001/RJ000001/特典/omake.swf', 'RJ000001/RJ000001/特典/readme.html'] },
+  { name: 'RPG Maker MZ（附帶 Electron 啟動器工具）', engine: 'mz', root: W,
+    paths: [...under(W, ['Game.exe', 'js/rmmz_core.js', 'index.html', 'Tools/Launcher/Launcher.exe', 'Tools/Launcher/resources/app.asar'])] },
+  { name: 'RPG Maker MV 包在 Electron 裡（resources/app/www）', engine: 'mv', root: W,
+    paths: under(W, ['Game.exe', 'ffmpeg.dll', 'resources/app.asar.unpacked/x.node', 'resources/app/package.json', 'resources/app/www/index.html', 'resources/app/www/js/rpg_core.js']) },
+  { name: 'TyranoScript（Electron 版）', engine: 'tyrano', root: W, conf: 'sure',
+    paths: under(W, ['Game.exe', 'ffmpeg.dll', 'resources/app/package.json', 'resources/app/index.html', 'resources/app/tyrano/libs/jquery.js', 'resources/app/tyrano/plugins/kag/kag.js', 'resources/app/data/scenario/first.ks', `resources/app/data/fgimage/${nest(5)}/a.png`]) },
+  { name: 'Unity（StreamingAssets 裡附了網頁和 swf）', engine: 'unity', root: W,
+    paths: under(W, ['Game.exe', 'UnityPlayer.dll', 'Game_Data/globalgamemanagers', 'Game_Data/resources.assets', 'MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll', 'Game_Data/StreamingAssets/web/index.html', 'Game_Data/StreamingAssets/omake/omake.swf']) },
+  { name: "Ren'Py（有翻譯資料夾、內建 python）", engine: 'renpy', root: W, conf: 'sure',
+    paths: under(W, ['Game.exe', 'renpy/__init__.py', 'renpy/common/00start.rpy', 'game/archive.rpa', 'game/script.rpyc', 'game/tl/chinese/script.rpyc', 'lib/py3-windows-x86_64/python.exe']) },
+  { name: '吉里吉里（附壁紙網頁）', engine: 'kirikiri', root: W,
+    paths: under(W, ['Game.exe', 'data.xp3', 'patch.xp3', 'plugin/krmovie.dll', '壁紙/index.html']) },
+  { name: 'Wolf RPG（Data 拆開、附說明書網頁）', engine: 'wolf', root: W,
+    paths: under(W, ['Game.exe', 'Config.exe', 'Data/BasicData/Game.dat', 'Data/MapData/Map001.mps', 'manual/index.html']) },
+  { name: 'RPG Maker VX Ace（讀 Game.ini 分版本）', engine: 'vxace', root: W, conf: 'sure',
+    paths: under(W, ['Game.exe', 'Game.ini', 'Game.rgss3a', 'System/RGSS301.dll']) },
+];
+
+for (const c of DEEP_CASES) {
+  test(`很深的結構：${c.name}`, async () => {
+    const r = await detect(c.paths.map((p) => ({ path: 'Top/' + p, size: 10 })), { readText: async () => '[Game]\nLibrary=System\\RGSS301.dll\n' });
+    assert.equal(r.status, 'ok');
+    assert.equal(main(r).engine, c.engine);
+    assert.equal(r.groups[0].root, c.root);
+    if (c.conf) assert.equal(main(r).confidence, c.conf);
+    assert.ok(!r.warnings.some((w) => w.type === 'deep'));
+  });
+}
+
+test('零散的弱線索（旁邊沒有 exe）不會搶走更深的真遊戲；但會列在「也找到」', async () => {
+  const r = await detect(E('特典/omake.swf', 'old/patch.xp3', 'v1/Game/www/js/rpg_core.js', 'v1/Game/Game.exe'));
+  assert.equal(r.status, 'ok');
+  assert.equal(main(r).engine, 'mv');
+  assert.equal(r.groups[0].root, 'v1/Game');
+  const extra = r.extraGroups.map((g) => g.main.engine).sort();
+  assert.deepEqual(extra, ['flash', 'kirikiri']);
+});
+
+test('第二階段引擎旁邊有 exe 就算像樣的主程式：附帶的 RPG Maker 小遊戲不會搶走', async () => {
+  const r = await detect(E('Game.exe', 'data.xp3', 'おまけ/minigame/RPG_RT.ldb', 'おまけ/minigame/RPG_RT.lmt', 'おまけ/minigame/RPG_RT.exe'));
+  assert.equal(main(r).engine, 'kirikiri');
+  assert.equal(r.groups[0].root, '');
+  assert.deepEqual(r.extraGroups.map((g) => g.main.engine), ['rm2k']);
+});
+
+test('只有零散弱線索：照樣只說「疑似」，太深漏看時提醒可能不準', async () => {
+  const r = await detect(E('omake.swf', 'readme.txt', `${nest(33)}/www/js/rpg_core.js`));
+  assert.equal(main(r).engine, 'flash');
+  assert.equal(main(r).confidence, 'maybe');
+  assert.equal(r.warnings.find((w) => w.type === 'deep').affects, true);
+});
+
+test('日文版和英文版各一份：列出兩份，都是同一個引擎', async () => {
+  const r = await detect(E('日本語版/Game.exe', '日本語版/www/js/rpg_core.js', 'English/Game.exe', 'English/www/js/rpg_core.js'));
+  assert.equal(r.status, 'multiple');
+  assert.deepEqual(r.groups.map((g) => g.main.engine), ['mv', 'mv']);
+});
+
+test('認不出來：不亂猜，列出看到的執行檔和副檔名', async () => {
+  const r = await detect(E(`${nest(6)}/Game.exe`, `${nest(6)}/Launcher.exe`, `${nest(6)}/data/a.dat`, `${nest(6)}/data/b.dat`, `${nest(6)}/data/c.dat`, 'readme.txt'));
+  assert.equal(r.status, 'unknown');
+  assert.deepEqual(r.exes, [`${nest(6)}/Game.exe`, `${nest(6)}/Launcher.exe`]);
+  assert.equal(r.topExts[0][0], 'dat');
+});
+
+test('外層資料夾剛好叫 tyrano／renpy／Game：不會把裡面的遊戲算錯', async () => {
+  const mv = await detect(E('Tyrano/收藏/MyGame/Game.exe', 'Tyrano/收藏/MyGame/www/js/rpg_core.js'));
+  assert.equal(main(mv).engine, 'mv');
+  assert.equal(mv.groups[0].root, 'Tyrano/收藏/MyGame');
+  const rp = await detect(E('renpy/X/Game.exe', 'renpy/X/renpy/__init__.py', 'renpy/X/game/archive.rpa', 'renpy/X/game/script.rpyc'));
+  assert.equal(rp.status, 'ok');
+  assert.equal(rp.groups[0].root, 'renpy/X');
+  assert.equal(main(rp).confidence, 'sure');
+  const ty = await detect(E('tyrano/X/Game.exe', 'tyrano/X/tyrano/libs/a.js', 'tyrano/X/data/scenario/first.ks'));
+  assert.equal(ty.groups[0].root, 'tyrano/X');
+  assert.equal(main(ty).confidence, 'sure');
+});
+
+// ---- 交叉組合：每種引擎 × 外層資料夾名字、× 附帶工具／零散檔 ----
+const MINI = {
+  mv: ['Game.exe', 'www/index.html', 'www/js/rpg_core.js', 'www/data/Map001.json'],
+  mz: ['Game.exe', 'index.html', 'js/rmmz_core.js', 'data/Map001.json'],
+  tyrano: ['Game.exe', 'resources/app/tyrano/libs/a.js', 'resources/app/data/scenario/first.ks'],
+  renpy: ['Game.exe', 'renpy/__init__.py', 'renpy/common/00start.rpy', 'game/archive.rpa', 'game/script.rpyc'],
+  kirikiri: ['Game.exe', 'data.xp3'],
+  wolf: ['Game.exe', 'Data/BasicData/Game.dat', 'Data/a.wolf'],
+  vxace: ['Game.exe', 'Game.ini', 'Game.rgss3a'],
+  unity: ['Game.exe', 'UnityPlayer.dll', 'Game_Data/globalgamemanagers'],
+  rm2k: ['RPG_RT.exe', 'RPG_RT.ldb', 'RPG_RT.lmt'],
+  nscripter: ['nscr.exe', 'arc.nsa', '0.txt'],
+};
+const INI = { readText: async () => 'Library=System\RGSS301.dll' };
+const at = (root, list) => list.map((p) => ({ path: `Top/${root}/${p}`, size: 1 }));
+
+test('交叉組合：10 種引擎 × 17 種外層資料夾名字（Game、www、data、tyrano、renpy…）全部認對', async () => {
+  const wraps = ['Game', 'game', 'www', 'data', 'Data', 'tyrano', 'renpy', 'js', 'resources/app', 'package.nw', 'scenario',
+    'data/scenario', 'Game_Data', 'Content/Paks', 'BasicData', 'GameData', 'scripts'];
+  const bad = [];
+  for (const [eng, files] of Object.entries(MINI)) for (const w of wraps) {
+    const root = `RJ1/${w}/X`;
+    const r = await detect(at(root, files), INI);
+    const g = r.groups[0];
+    if (r.status !== 'ok' || g.main.engine !== eng || g.root !== root) bad.push(`${eng} 包在 ${w}：${r.status} ${r.groups.map((x) => x.main.engine + '@' + x.root)}`);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('交叉組合：9 種引擎 × 附帶 12 種工具／小遊戲，加上外面的零散 swf、xp3：主程式都選對', async () => {
+  const subs = { ...MINI, electron: ['App.exe', 'resources/app.asar'], flash: ['omake.swf'] };
+  const W = 'RJ1/RJ1/v1/Game';
+  const bad = [];
+  let n = 0;
+  for (const [eng, mf] of Object.entries(MINI)) {
+    if (eng === 'nscripter') continue;
+    for (const [sub, sf] of Object.entries(subs)) {
+      const layouts = [[`${W}/おまけ/tool`, sf]];
+      if (sub === 'flash') layouts.push(['RJ1/RJ1/特典', sf]);
+      if (sub === 'kirikiri') layouts.push(['RJ1/RJ1/old', ['patch.xp3']]);
+      for (const [subRoot, files] of layouts) {
+        n++;
+        const r = await detect([...at(W, mf), ...at(subRoot, files)], INI);
+        const g = r.groups[0];
+        if (r.status !== 'ok' || g.main.engine !== eng || g.root !== W) bad.push(`${eng}＋${sub}@${subRoot}：${r.groups.map((x) => x.main.engine + '@' + x.root)}`);
+      }
+    }
+  }
+  assert.equal(n, 126);
+  assert.deepEqual(bad, []);
+});

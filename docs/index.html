@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/rxwphsnT6EFbT5zDKmi4/+XePJCfHqlzucfz86V7HY='; style-src 'sha256-IfJs2Y5g+aPQM4m3GZiAluXRusjbA2IbZxbZUUwERuA='; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-inztw/doMBUv5NZbnPhfHF4E/3zZ1Cql6uOZFZBnuHo='; style-src 'sha256-IfJs2Y5g+aPQM4m3GZiAluXRusjbA2IbZxbZUUwERuA='; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>黃油引擎辨識小幫手</title>
 <style>
 :root {
@@ -281,14 +281,19 @@ const depthOf = (d) => (d === '' ? 0 : d.split('/').length);
 const atLeastDepth = (d, n) => { if (d === '') return n <= 0; let c = 1; for (let i = d.indexOf('/'); i >= 0 && c < n; i = d.indexOf('/', i + 1)) c++; return c >= n; };
 const endsWithDir = (dl, name) => dl === name || dl.endsWith('/' + name);
 
-// www（MV）、resources/app（Electron）、package.nw（NW.js）往上一層才是遊戲資料夾
+// www（MV）、resources/app（Electron）、package.nw（NW.js）往上一層才是遊戲資料夾。
+// 會一直剝到不是外殼為止：Electron 包 MV 是 resources/app/www/js/rpg_core.js，遊戲資料夾是最外面那層。
 function gameRoot(d) {
-  const dl = lower(d);
-  for (const s of SHELL_DIRS) {
-    if (dl === s) return '';
-    if (dl.endsWith('/' + s)) return d.slice(0, d.length - s.length - 1);
+  for (;;) {
+    const dl = lower(d);
+    let next = null;
+    for (const s of SHELL_DIRS) {
+      if (dl === s) { next = ''; break; }
+      if (dl.endsWith('/' + s)) { next = d.slice(0, d.length - s.length - 1); break; }
+    }
+    if (next === null || next === '') return next === null ? d : '';
+    d = next;
   }
-  return d;
 }
 
 // 回傳 dir 裡名為 seg 的那層「之前」的路徑；沒有就回傳 null。
@@ -297,6 +302,28 @@ function prefixBefore(d, seg, last = false) {
   const parts = d.split('/');
   const i = last ? parts.map(lower).lastIndexOf(seg) : parts.findIndex((p) => lower(p) === seg);
   return i < 0 ? null : parts.slice(0, i).join('/');
+}
+
+// Tyrano 的 tyrano/ 資料夾：裡面是 libs/、plugins/，或直接放 tyrano.js 這類 js／css。
+// 只看資料夾名字的話，外層資料夾剛好叫 tyrano（例如「Tyrano 遊戲」收藏夾）會把裡面每款遊戲都算成 Tyrano。
+const TYRANO_SUB = ['libs', 'plugins'];
+function tyranoPrefix(d, ext) {
+  const parts = d.split('/');
+  for (let i = parts.length - 1; i >= 0; i--) {
+    if (lower(parts[i]) !== 'tyrano') continue;
+    const next = i + 1 < parts.length ? lower(parts[i + 1]) : null;
+    if ((next === null && (ext === 'js' || ext === 'css')) || TYRANO_SUB.includes(next)) return parts.slice(0, i).join('/');
+  }
+  return null;
+}
+
+// Ren'Py 自己的程式在 renpy/ 底下最多兩層（renpy/common/_layout/）；更外層剛好叫 renpy 的資料夾不算
+function renpyPrefix(d) {
+  const parts = d.split('/');
+  const low = parts.map(lower);
+  const i = low.lastIndexOf('renpy');
+  // game/ 在 renpy/ 後面的話，這個檔是在 game/ 裡，不是 Ren'Py 自己的程式
+  return i < 0 || i < parts.length - 3 || low.lastIndexOf('game') > i ? null : parts.slice(0, i).join('/');
 }
 
 function normalize(entries) {
@@ -378,7 +405,7 @@ async function detect(entries, options = {}) {
     if (endsWithDir(dl, 'data/basicdata')) hit('wolf', parent(parent(dir)), 'basic', f);
     // Tyrano
     {
-      const p = prefixBefore(dir, 'tyrano');
+      const p = tyranoPrefix(dir, ext);
       if (p !== null) hit('tyrano', gameRoot(p), 'tyranoDir', f);
     }
     if (ext === 'ks' && endsWithDir(dl, 'data/scenario')) {
@@ -389,11 +416,14 @@ async function detect(entries, options = {}) {
     }
     // Ren'Py
     if (['py', 'pyc', 'pyo', 'rpy', 'rpyc'].includes(ext)) {
-      const p = prefixBefore(dir, 'renpy', true);
+      const p = renpyPrefix(dir);
       if (p !== null) hit('renpy', p, 'renpyDir', f);
     }
+    // renpy/ 底下自己的 .rpy 不算遊戲檔（不然外層資料夾剛好叫 Game 時，位置會算到外面去）
     if (['rpa', 'rpyc', 'rpy'].includes(ext)) {
-      const p = prefixBefore(dir, 'game', true);
+      const segs = dl.split('/');
+      const inRenpy = segs.lastIndexOf('renpy') > segs.lastIndexOf('game');
+      const p = inRenpy ? null : prefixBefore(dir, 'game', true);
       if (p !== null) hit('renpy', p, 'gameFiles', f);
     }
     // NScripter
@@ -502,21 +532,31 @@ async function detect(entries, options = {}) {
     warnings.push({ type: 'mojibake', examples: mojibake.map((f) => f.rel) });
   }
   // affects：沒檢查到的檔會不會改變答案。太深的檔頂多是更深一層的附帶遊戲，
-  // 已經認出（不是只有 index.html）就不影響；什麼都沒認出來才可能是因為漏看。
+  // 已經有像樣的主程式（見 strong）就不影響；只有零散線索或什麼都沒認出才可能是因為漏看。
   const deepWarn = skippedDeep ? { type: 'deep', count: skippedDeep, maxDepth: LIMITS.maxDepth, affects: true } : null;
   if (deepWarn) warnings.push(deepWarn);
 
   const base = { rootName, fileCount: files.length, warnings, archiveCount: archives.length };
 
+  // 主程式要「像樣」：第一階段引擎有確定／很可能，或遊戲資料夾裡就有 exe。
+  // 只有一個零散的 .swf、.xp3 而且旁邊沒有 exe 的，多半是特典或附帶檔，不能搶走真正的遊戲；
+  // 這種只在找不到像樣的主程式時才拿來當「疑似」。
   const real = groups.filter((g) => !g.htmlOnly);
-  const pool = real.length ? real : groups;
-  if (deepWarn) deepWarn.affects = real.length === 0;
+  const strong = real.filter((g) => {
+    const meta = ENGINES[g.main.engine];
+    return (meta && meta.phase1 && g.main.confidence !== 'maybe') || hasExeIn(lower(g.root));
+  });
+  const pool = strong.length ? strong : real.length ? real : groups;
+  if (deepWarn) deepWarn.affects = strong.length === 0;
   if (pool.length === 0) {
     if (archives.length && exeCount === 0) {
       return { ...base, status: 'unextracted', groups: [], examples: archives.slice(0, 3).map((f) => f.rel) };
     }
     const status = exeCount === 1 && files.length <= 10 ? 'singleExe' : 'unknown';
     const out = { ...base, status, groups: [], topExts: topExtensions(files) };
+    // 認不出來時列出看到的執行檔（淺的先），讓人知道小幫手看到了什麼
+    out.exes = files.filter((f) => f.ext === 'exe' && !f.deep)
+      .sort((a, b) => depthOf(a.dir) - depthOf(b.dir) || a.rel.localeCompare(b.rel)).slice(0, 5).map((f) => f.rel);
     if (status === 'singleExe') {
       const exe = files.find((f) => f.ext === 'exe');
       const size = Number(exe.src.size) || 0; // 只讀這一個 exe 的大小
@@ -1748,15 +1788,21 @@ function render(result) {
         el('h3', null, '單一 exe 打包'),
         el('ul', null, tipItems(SINGLE_EXE_TIPS)));
     } else {
-      card.append(el('p', null, '沒有找到認得的引擎特徵。資料夾裡最多的檔案類型：'),
+      card.append(el('p', null, '沒有找到認得的引擎特徵，不亂猜。小幫手看到的線索：'),
+        el('p', null, '最多的檔案類型：'),
         el('ul', null, (result.topExts || []).map(([e, n]) => el('li', null, `${e}：${n} 個`))));
+      const exes = result.exes || [];
+      card.append(el('p', null, exes.length ? '執行檔：' : '沒有看到 exe 執行檔。'));
+      if (exes.length) card.append(el('ul', null, exes.map((p) => el('li', null, pathText(p)))));
     }
     card.append(el('p', null, 'Windows 遊戲在 Android 上的通用做法是 Winlator：'), linkList(['winlator']), winlatorTips(true));
     out.append(card);
   } else if (result.status === 'multiple') {
     const detail = el('div');
+    const names = [...new Set(result.groups.map((g) => ENGINES[g.main.engine].name))];
     out.append(el('div', { class: 'card' },
       el('h2', null, '這裡面好像有好幾款遊戲'),
+      names.length === 1 ? el('p', null, `${result.groups.length} 份都是 ${names[0]}（可能是不同語言或版本）。`) : null,
       el('p', null, '請按一款看建議，或直接選進那款遊戲的資料夾：'),
       el('div', null, result.groups.map((g) => el('button', {
         class: 'choose', type: 'button',
@@ -1768,7 +1814,7 @@ function render(result) {
     const extra = (result.extraGroups || []).filter((g) => !g.htmlOnly);
     if (extra.length) {
       out.append(el('div', { class: 'card' },
-        el('p', null, '更深的資料夾裡也找到（通常是附帶的工具或追加內容）：'),
+        el('p', null, '其他資料夾裡也找到（通常是附帶的工具、特典或追加內容，不是主程式）：'),
         el('ul', null, extra.map((g) => el('li', null, pathText(joinPath(rootName, g.root)), `：${ENGINES[g.main.engine].name}`)))));
     }
   }

@@ -159,15 +159,21 @@ function render(result) {
         el('h3', null, '單一 exe 打包'),
         el('ul', null, tipItems(SINGLE_EXE_TIPS)));
     } else {
-      card.append(el('p', null, '沒有找到認得的引擎特徵。資料夾裡最多的檔案類型：'),
+      card.append(el('p', null, '沒有找到認得的引擎特徵，不亂猜。小幫手看到的線索：'),
+        el('p', null, '最多的檔案類型：'),
         el('ul', null, (result.topExts || []).map(([e, n]) => el('li', null, `${e}：${n} 個`))));
+      const exes = result.exes || [];
+      card.append(el('p', null, exes.length ? '執行檔：' : '沒有看到 exe 執行檔。'));
+      if (exes.length) card.append(el('ul', null, exes.map((p) => el('li', null, pathText(p)))));
     }
     card.append(el('p', null, 'Windows 遊戲在 Android 上的通用做法是 Winlator：'), linkList(['winlator']), winlatorTips(true));
     out.append(card);
   } else if (result.status === 'multiple') {
     const detail = el('div');
+    const names = [...new Set(result.groups.map((g) => ENGINES[g.main.engine].name))];
     out.append(el('div', { class: 'card' },
       el('h2', null, '這裡面好像有好幾款遊戲'),
+      names.length === 1 ? el('p', null, `${result.groups.length} 份都是 ${names[0]}（可能是不同語言或版本）。`) : null,
       el('p', null, '請按一款看建議，或直接選進那款遊戲的資料夾：'),
       el('div', null, result.groups.map((g) => el('button', {
         class: 'choose', type: 'button',
@@ -179,7 +185,7 @@ function render(result) {
     const extra = (result.extraGroups || []).filter((g) => !g.htmlOnly);
     if (extra.length) {
       out.append(el('div', { class: 'card' },
-        el('p', null, '更深的資料夾裡也找到（通常是附帶的工具或追加內容）：'),
+        el('p', null, '其他資料夾裡也找到（通常是附帶的工具、特典或追加內容，不是主程式）：'),
         el('ul', null, extra.map((g) => el('li', null, pathText(joinPath(rootName, g.root)), `：${ENGINES[g.main.engine].name}`)))));
     }
   }
