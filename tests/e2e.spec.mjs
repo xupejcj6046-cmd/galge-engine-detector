@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeFixtures } from './make-fixtures.mjs';
+import { SAMPLES } from './archive-samples.mjs';
 import { createServer } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -26,6 +27,15 @@ async function open(page, url) {
 
 async function pick(page, folder) {
   await page.locator('#pick').setInputFiles(fx(folder));
+  await expect(page.locator('body')).toHaveAttribute('data-result', /.+/);
+}
+
+// 選壓縮檔（用測試產生的假壓縮檔，內容是自己做的假遊戲）
+async function pickArchive(page, ...names) {
+  await page.evaluate(() => { delete document.body.dataset.result; });
+  await page.locator('#pickArchive').setInputFiles(names.map((name) => ({
+    name, mimeType: 'application/octet-stream', buffer: Buffer.from(SAMPLES[name], 'base64'),
+  })));
   await expect(page.locator('body')).toHaveAttribute('data-result', /.+/);
 }
 
@@ -143,6 +153,57 @@ for (const [mode, url] of Object.entries(MODES)) {
       await expect(page.locator('#result')).toContainText('game.part1.rar');
     });
 
+    test('直接選 zip／rar／7z：只讀目錄就認出 MV，零網路請求', async ({ page }) => {
+      const { requests, errors } = await open(page, url);
+      for (const names of [['mv.zip'], ['mv.rar'], ['mv.7z'], ['mvvol.7z.003', 'mvvol.7z.001', 'mvvol.7z.002']]) {
+        await pickArchive(page, ...names);
+        const result = page.locator('#result');
+        await expect(result).toContainText('RPG Maker MV');
+        await expect(result).toContainText('確定');
+        await expect(result.locator('.archive-note')).toContainText('沒有解壓');
+      }
+      await expect(page.locator('#result .archive-note')).toContainText('3 個分卷');
+      expect(requests).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
+    test('壓縮檔裡的 Game.ini 單獨讀出來：認出 XP', async ({ page }) => {
+      await open(page, url);
+      for (const n of ['xp.7z', 'xp.zip', 'xp-store.rar']) {
+        await pickArchive(page, n);
+        await expect(page.locator('#result')).toContainText('RPG Maker XP');
+      }
+    });
+
+    test('有密碼但看得到檔名：照樣判斷，提醒解壓要密碼', async ({ page }) => {
+      await open(page, url);
+      await pickArchive(page, 'mv-pass.rar');
+      await expect(page.locator('#result')).toContainText('RPG Maker MV');
+      await expect(page.locator('#result .archive-note')).toContainText('這個壓縮檔有密碼');
+    });
+
+    test('讀不到的壓縮檔：寫「請先解壓縮」和原因', async ({ page }) => {
+      const { requests, errors } = await open(page, url);
+      const result = page.locator('#result');
+      await pickArchive(page, 'mv-mhe.7z');
+      await expect(result.locator('h2')).toHaveText('請先解壓縮');
+      await expect(result).toContainText('連檔名都加密');
+      await pickArchive(page, 'mv-hp.rar');
+      await expect(result).toContainText('連檔名都加密');
+      await pickArchive(page, 'mvvol.part1.rar', 'mvvol.part3.rar');
+      await expect(result).toContainText('分卷不齊');
+      await expect(result).toContainText('缺少：part2');
+      await pickArchive(page, 'mvsplit.zip');
+      await expect(result).toContainText('缺少：.z01');
+      await page.evaluate(() => { delete document.body.dataset.result; });
+      await page.locator('#pickArchive').setInputFiles({ name: 'broken.7z', mimeType: 'application/octet-stream', buffer: Buffer.from('7z broken') });
+      await expect(page.locator('body')).toHaveAttribute('data-result', 'archive-corrupt');
+      await expect(result).toContainText('壞了或沒下載完整');
+      await expect(result.locator('h2')).toHaveText('請先解壓縮');
+      expect(requests).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
     test('兩款遊戲：可以分別點開', async ({ page }) => {
       await open(page, url);
       await pick(page, 'TwoGames');
@@ -175,6 +236,10 @@ test('截圖：電腦和平板寬度', async ({ page }) => {
   await pick(page, 'FakeMVSteam');
   await expect(page.locator('#result details.trouble')).toHaveAttribute('open', '');
   await page.screenshot({ path: join(here, '..', '實測', '截圖', 'e2e-平板-MV-Steam提示.png'), fullPage: true });
+  await pickArchive(page, 'mv-pass.rar');
+  await page.screenshot({ path: join(here, '..', '實測', '截圖', 'e2e-平板-壓縮檔有密碼.png'), fullPage: true });
+  await pickArchive(page, 'mvvol.part1.rar', 'mvvol.part3.rar');
+  await page.screenshot({ path: join(here, '..', '實測', '截圖', 'e2e-平板-分卷不齊.png'), fullPage: true });
 });
 
 test('對照組：拿掉安全規則時，收件伺服器真的收得到（證明上面的測試有效）', async ({ page }) => {

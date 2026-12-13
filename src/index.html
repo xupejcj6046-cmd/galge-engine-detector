@@ -16,11 +16,18 @@
   </header>
 
   <section class="pick">
+    <div class="pick-row">
     <label class="pick-btn" id="pickLabel">
       <span>選遊戲資料夾</span>
       <input id="pick" type="file" webkitdirectory multiple>
     </label>
+    <label class="pick-btn second" id="pickArchiveLabel">
+      <span>選壓縮檔（zip／rar／7z）</span>
+      <input id="pickArchive" type="file" multiple>
+    </label>
+    </div>
     <p class="hint">本工具不會上傳任何東西。<strong>Chrome 跳出「要將 N 個檔案上傳到這個網站嗎？」只是瀏覽器的固定用語，實際上不會上傳</strong>，請按「上傳」繼續；檔名只在這台裝置上讀。</p>
+    <p class="hint">還沒解壓的遊戲可以直接選壓縮檔：只讀裡面的檔名清單，不解壓、不上傳。分卷（例如 .part1.rar～.part3.rar、.7z.001～.7z.003）請全部一起選。</p>
     <p class="hint">檔案很多的遊戲（上萬個檔），Android 的 Chrome 要先花幾分鐘清點檔案，這段時間畫面不會動，請不要關掉，等它跳出確認視窗。</p>
     <p class="hint">Android：請選遊戲資料夾本身（例如 Download 裡的遊戲資料夾），系統不允許直接選「Download」或整個內部儲存空間。</p>
     <p class="unsupported" id="unsupported" hidden>這個瀏覽器不支援選資料夾，請改用 Chrome 或 Edge。</p>

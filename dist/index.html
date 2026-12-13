@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-OtnjACEZQk+ReZbNIqBaqWZNixDl7fmrD07oh1pdnb0='; style-src 'sha256-VgBkQb1pQHDjgdhIvRqXjaP5pZBfa9nnDuKZsBg5ENg='; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-poWepewCyYI2EZXpWnDPvnzgtKGiJ0FxmztEZKduVzw='; style-src 'sha256-grxKDD4TyvJz5XaNMo2X9Jx32UepO1fKDqV5ClITgNM='; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>黃油引擎辨識小幫手</title>
 <style>
 :root {
@@ -43,6 +43,8 @@ h3 { font-size: 16px; font-weight: 700; margin: 18px 0 6px; }
   cursor: pointer;
   font-size: 17px;
 }
+.pick-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.pick-btn.second { background: #fff; color: var(--accent); border: 2px solid var(--accent); }
 .pick-btn:focus-within { outline: 3px solid #9bb2d8; outline-offset: 2px; }
 .pick-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 .hint { margin: 10px 0 0; font-size: 14px; color: var(--sub); }
@@ -85,11 +87,18 @@ footer p { margin: 2px 0; }
   </header>
 
   <section class="pick">
+    <div class="pick-row">
     <label class="pick-btn" id="pickLabel">
       <span>選遊戲資料夾</span>
       <input id="pick" type="file" webkitdirectory multiple>
     </label>
+    <label class="pick-btn second" id="pickArchiveLabel">
+      <span>選壓縮檔（zip／rar／7z）</span>
+      <input id="pickArchive" type="file" multiple>
+    </label>
+    </div>
     <p class="hint">本工具不會上傳任何東西。<strong>Chrome 跳出「要將 N 個檔案上傳到這個網站嗎？」只是瀏覽器的固定用語，實際上不會上傳</strong>，請按「上傳」繼續；檔名只在這台裝置上讀。</p>
+    <p class="hint">還沒解壓的遊戲可以直接選壓縮檔：只讀裡面的檔名清單，不解壓、不上傳。分卷（例如 .part1.rar～.part3.rar、.7z.001～.7z.003）請全部一起選。</p>
     <p class="hint">檔案很多的遊戲（上萬個檔），Android 的 Chrome 要先花幾分鐘清點檔案，這段時間畫面不會動，請不要關掉，等它跳出確認視窗。</p>
     <p class="hint">Android：請選遊戲資料夾本身（例如 Download 裡的遊戲資料夾），系統不允許直接選「Download」或整個內部儲存空間。</p>
     <p class="unsupported" id="unsupported" hidden>這個瀏覽器不支援選資料夾，請改用 Chrome 或 Edge。</p>
@@ -579,8 +588,997 @@ function topExtensions(files) {
   return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
 }
 
+// ---- lzma.js
+// LZMA／LZMA2 解碼器：只用來解 7z 的目錄（預設用 LZMA 壓過）和單獨讀一個小設定檔。
+// 照 7-Zip 作者 Igor Pavlov 的 LZMA SDK 參考解碼器（LzmaSpec.cpp，public domain）移植。
+// 輸出大小事先知道（7z 目錄裡有寫），整個輸出就是字典，不另外配置環狀緩衝區。
+
+const LZ_NUM_STATES = 12;
+const LZ_PROB_INIT = 1024;
+const LZ_END_POS_MODEL_INDEX = 14;
+const LZ_NUM_FULL_DISTANCES = 128;
+const LZ_ALIGN_BITS = 4;
+const LZ_MATCH_MIN_LEN = 2;
+
+class LzmaError extends Error {}
+
+class RangeDecoder {
+  constructor(buf, pos, end) {
+    this.buf = buf; this.pos = pos; this.end = end;
+    this.range = 0xFFFFFFFF; this.code = 0;
+    if (this.byte() !== 0) throw new LzmaError('LZMA 資料開頭不對');
+    for (let i = 0; i < 4; i++) this.code = ((this.code << 8) | this.byte()) >>> 0;
+    if (this.code === this.range) throw new LzmaError('LZMA 資料不對');
+  }
+  byte() {
+    if (this.pos >= this.end) throw new LzmaError('LZMA 資料提早結束');
+    return this.buf[this.pos++];
+  }
+  normalize() {
+    if (this.range < 0x01000000) {
+      this.range = (this.range << 8) >>> 0;
+      this.code = ((this.code << 8) | this.byte()) >>> 0;
+    }
+  }
+  direct(numBits) {
+    let res = 0;
+    do {
+      this.range >>>= 1;
+      this.code = (this.code - this.range) >>> 0;
+      const t = 0 - (this.code >>> 31);
+      this.code = (this.code + (this.range & t)) >>> 0;
+      if (this.code === this.range) throw new LzmaError('LZMA 資料不對');
+      this.normalize();
+      res = ((res << 1) + (t + 1)) >>> 0;
+    } while (--numBits);
+    return res;
+  }
+  bit(probs, i) {
+    const v = probs[i];
+    const bound = (this.range >>> 11) * v;
+    let symbol;
+    if (this.code < bound) {
+      probs[i] = v + ((2048 - v) >>> 5);
+      this.range = bound;
+      symbol = 0;
+    } else {
+      probs[i] = v - (v >>> 5);
+      this.code = (this.code - bound) >>> 0;
+      this.range = (this.range - bound) >>> 0;
+      symbol = 1;
+    }
+    this.normalize();
+    return symbol;
+  }
+}
+
+const lzProbs = (n) => new Uint16Array(n).fill(LZ_PROB_INIT);
+
+function bitTree(rc, probs, base, numBits) {
+  let m = 1;
+  for (let i = 0; i < numBits; i++) m = (m << 1) + rc.bit(probs, base + m);
+  return m - (1 << numBits);
+}
+function bitTreeReverse(rc, probs, base, numBits) {
+  let m = 1, sym = 0;
+  for (let i = 0; i < numBits; i++) {
+    const b = rc.bit(probs, base + m);
+    m = (m << 1) + b;
+    sym |= b << i;
+  }
+  return sym;
+}
+
+class LenDecoder {
+  constructor() {
+    this.choice = lzProbs(2);
+    this.low = lzProbs(16 << 3);
+    this.mid = lzProbs(16 << 3);
+    this.high = lzProbs(256);
+  }
+  decode(rc, posState) {
+    if (rc.bit(this.choice, 0) === 0) return bitTree(rc, this.low, posState << 3, 3);
+    if (rc.bit(this.choice, 1) === 0) return 8 + bitTree(rc, this.mid, posState << 3, 3);
+    return 16 + bitTree(rc, this.high, 0, 8);
+  }
+}
+
+// 一個 LZMA 解碼狀態；out 是整個輸出（也是字典），outPos 是目前寫到哪裡
+class LzmaDecoder {
+  constructor(out) { this.out = out; this.outPos = 0; this.dictStart = 0; }
+  setProps(lc, lp, pb) {
+    if (lc > 8 || lp > 4 || pb > 4) throw new LzmaError('LZMA 參數不對');
+    this.lc = lc; this.lp = lp; this.pb = pb;
+  }
+  resetState() {
+    this.literal = lzProbs(0x300 << (this.lc + this.lp));
+    this.posSlot = lzProbs(4 << 6);
+    this.posDecoders = lzProbs(1 + LZ_NUM_FULL_DISTANCES - LZ_END_POS_MODEL_INDEX);
+    this.align = lzProbs(1 << LZ_ALIGN_BITS);
+    this.isMatch = lzProbs(LZ_NUM_STATES << 4);
+    this.isRep = lzProbs(LZ_NUM_STATES);
+    this.isRepG0 = lzProbs(LZ_NUM_STATES);
+    this.isRepG1 = lzProbs(LZ_NUM_STATES);
+    this.isRepG2 = lzProbs(LZ_NUM_STATES);
+    this.isRep0Long = lzProbs(LZ_NUM_STATES << 4);
+    this.lenDec = new LenDecoder();
+    this.repLenDec = new LenDecoder();
+    this.state = 0; this.rep0 = 0; this.rep1 = 0; this.rep2 = 0; this.rep3 = 0;
+  }
+  distance(rc, len) {
+    const lenState = Math.min(len, 3);
+    const posSlot = bitTree(rc, this.posSlot, lenState << 6, 6);
+    if (posSlot < 4) return posSlot;
+    const numDirect = (posSlot >>> 1) - 1;
+    let dist = ((2 | (posSlot & 1)) << numDirect) >>> 0;
+    if (posSlot < LZ_END_POS_MODEL_INDEX) {
+      dist += bitTreeReverse(rc, this.posDecoders, dist - posSlot, numDirect);
+    } else {
+      dist += rc.direct(numDirect - LZ_ALIGN_BITS) << LZ_ALIGN_BITS;
+      dist += bitTreeReverse(rc, this.align, 0, LZ_ALIGN_BITS);
+    }
+    return dist >>> 0;
+  }
+  // 解到 outPos 等於 limit 為止（LZMA2 的一塊，或整個 LZMA 資料流）
+  decode(rc, limit, allowEndMarker) {
+    const out = this.out;
+    const pbMask = (1 << this.pb) - 1;
+    const lpMask = (1 << this.lp) - 1;
+    while (this.outPos < limit) {
+      const posState = this.outPos & pbMask;
+      const st = this.state;
+      if (rc.bit(this.isMatch, (st << 4) + posState) === 0) {
+        const prev = this.outPos > this.dictStart ? out[this.outPos - 1] : 0;
+        const litState = ((this.outPos & lpMask) << this.lc) + (prev >>> (8 - this.lc));
+        const base = 0x300 * litState;
+        let symbol = 1;
+        if (st >= 7) {
+          let matchByte = out[this.outPos - this.rep0 - 1];
+          do {
+            const matchBit = (matchByte >>> 7) & 1;
+            matchByte <<= 1;
+            const b = rc.bit(this.literal, base + ((1 + matchBit) << 8) + symbol);
+            symbol = (symbol << 1) | b;
+            if (matchBit !== b) break;
+          } while (symbol < 0x100);
+        }
+        while (symbol < 0x100) symbol = (symbol << 1) | rc.bit(this.literal, base + symbol);
+        out[this.outPos++] = symbol - 0x100;
+        this.state = st < 4 ? 0 : st < 10 ? st - 3 : st - 6;
+        continue;
+      }
+      let len;
+      if (rc.bit(this.isRep, st) !== 0) {
+        if (this.outPos === this.dictStart) throw new LzmaError('LZMA 資料不對');
+        if (rc.bit(this.isRepG0, st) === 0) {
+          if (rc.bit(this.isRep0Long, (st << 4) + posState) === 0) {
+            this.state = st < 7 ? 9 : 11;
+            out[this.outPos] = out[this.outPos - this.rep0 - 1];
+            this.outPos++;
+            continue;
+          }
+        } else {
+          let dist;
+          if (rc.bit(this.isRepG1, st) === 0) {
+            dist = this.rep1;
+          } else {
+            if (rc.bit(this.isRepG2, st) === 0) {
+              dist = this.rep2;
+            } else {
+              dist = this.rep3; this.rep3 = this.rep2;
+            }
+            this.rep2 = this.rep1;
+          }
+          this.rep1 = this.rep0; this.rep0 = dist;
+        }
+        len = this.repLenDec.decode(rc, posState);
+        this.state = st < 7 ? 8 : 11;
+      } else {
+        this.rep3 = this.rep2; this.rep2 = this.rep1; this.rep1 = this.rep0;
+        len = this.lenDec.decode(rc, posState);
+        this.state = st < 7 ? 7 : 10;
+        this.rep0 = this.distance(rc, len);
+        if (this.rep0 === 0xFFFFFFFF) {
+          if (allowEndMarker) return;
+          throw new LzmaError('LZMA 資料不對');
+        }
+      }
+      len += LZ_MATCH_MIN_LEN;
+      if (this.rep0 >= this.outPos - this.dictStart) throw new LzmaError('LZMA 資料不對');
+      if (len > limit - this.outPos) throw new LzmaError('LZMA 資料比預期長');
+      const from = this.outPos - this.rep0 - 1;
+      for (let i = 0; i < len; i++) out[this.outPos + i] = out[from + i];
+      this.outPos += len;
+    }
+  }
+}
+
+// 輸出大小上限（呼叫端已經先擋過，這裡再擋一次，避免配置超大記憶體）
+const LZ_MAX_OUT = 256 * 1024 * 1024;
+function outBuffer(size) {
+  if (!Number.isSafeInteger(size) || size < 0 || size > LZ_MAX_OUT) throw new LzmaError('解壓後太大');
+  return new Uint8Array(size);
+}
+
+// 7z 的 LZMA：props 5 位元組（第 1 個是 lc/lp/pb，後 4 個是字典大小），輸出 unpackSize 位元組
+function lzmaDecode(props, input, unpackSize) {
+  if (!props || props.length < 5) throw new LzmaError('LZMA 參數不對');
+  let d = props[0];
+  if (d >= 9 * 5 * 5) throw new LzmaError('LZMA 參數不對');
+  const lc = d % 9; d = (d / 9) | 0;
+  const lp = d % 5, pb = (d / 5) | 0;
+  const out = outBuffer(unpackSize);
+  const dec = new LzmaDecoder(out);
+  dec.setProps(lc, lp, pb);
+  dec.resetState();
+  const rc = new RangeDecoder(input, 0, input.length);
+  dec.decode(rc, unpackSize, true);
+  if (dec.outPos !== unpackSize) throw new LzmaError('LZMA 資料提早結束');
+  return out;
+}
+
+// 7z 的 LZMA2：一塊一塊解（每塊開頭的控制位元組說明這塊怎麼解）
+function lzma2Decode(input, unpackSize) {
+  const out = outBuffer(unpackSize);
+  const dec = new LzmaDecoder(out);
+  let pos = 0, needProps = true, needDictReset = true, needState = true;
+  for (;;) {
+    if (pos >= input.length) throw new LzmaError('LZMA2 資料提早結束');
+    const control = input[pos++];
+    if (control === 0x00) break;
+    if (control === 0x01 || control === 0x02) {
+      if (control === 0x01) { dec.dictStart = dec.outPos; needDictReset = false; } else if (needDictReset) throw new LzmaError('LZMA2 資料不對');
+      if (pos + 2 > input.length) throw new LzmaError('LZMA2 資料提早結束');
+      const size = ((input[pos] << 8) | input[pos + 1]) + 1; pos += 2;
+      if (pos + size > input.length || dec.outPos + size > unpackSize) throw new LzmaError('LZMA2 資料不對');
+      out.set(input.subarray(pos, pos + size), dec.outPos);
+      dec.outPos += size; pos += size;
+      needState = true; // 不壓縮的一塊之後，下一塊 LZMA 要重設狀態（照參考解碼器）
+      continue;
+    }
+    if (control < 0x80) throw new LzmaError('LZMA2 資料不對');
+    if (pos + 4 > input.length) throw new LzmaError('LZMA2 資料提早結束');
+    const unpacked = ((control & 0x1F) << 16) + (input[pos] << 8) + input[pos + 1] + 1;
+    const packed = (input[pos + 2] << 8) + input[pos + 3] + 1;
+    pos += 4;
+    const mode = (control >>> 5) & 3;
+    if (mode === 3) { dec.dictStart = dec.outPos; needDictReset = false; } else if (needDictReset) throw new LzmaError('LZMA2 資料不對');
+    if (mode >= 2) {
+      if (pos >= input.length) throw new LzmaError('LZMA2 資料提早結束');
+      const p = input[pos++];
+      if (p >= 9 * 5 * 5) throw new LzmaError('LZMA2 參數不對');
+      const lc = p % 9, rest = (p / 9) | 0;
+      const lp = rest % 5, pb = (rest / 5) | 0;
+      if (lc + lp > 4) throw new LzmaError('LZMA2 參數不對');
+      dec.setProps(lc, lp, pb);
+      needProps = false;
+    } else if (needProps) throw new LzmaError('LZMA2 資料不對');
+    if (mode >= 1) { dec.resetState(); needState = false; } else if (needState) throw new LzmaError('LZMA2 資料不對');
+    if (pos + packed > input.length || dec.outPos + unpacked > unpackSize) throw new LzmaError('LZMA2 資料不對');
+    const rc = new RangeDecoder(input, pos, pos + packed);
+    dec.decode(rc, dec.outPos + unpacked, false);
+    pos += packed;
+  }
+  if (dec.outPos !== unpackSize) throw new LzmaError('LZMA2 資料提早結束');
+  return out;
+}
+
+// ---- archive.js
+// 讀壓縮檔的目錄（檔名清單），不解開整包。支援 zip、RAR（4、5）、7z，含分卷。
+// 只用 Blob.slice 讀需要的幾小段，幾 GB 的檔也不會整個讀進記憶體；不連網。
+// 要看 Game.ini 這類小設定檔時，只單獨讀那一個（zip 用瀏覽器內建的解壓；RAR 只讀「僅儲存」的；
+// 7z 只在那一塊解開後不超過 1 MB 時才解）。讀不到就略過，不影響判斷。
+//
+// listArchive(files) → { ok: true, format, name, entries: [{ path, size, encrypted, read }], encrypted, volumes }
+//                    或 { ok: false, reason, ... }
+// reason：notArchive、mixed、password（檔名也加密）、missingVolumes、corrupt、unsupported、tooMany
+
+
+const ARCHIVE_LIMITS = {
+  maxEntries: 200000,
+  maxDirBytes: 64 * 1024 * 1024, // 目錄本身最多 64 MB
+  maxSmallFile: 65536, // 單獨讀出的小檔
+  maxSolidBlock: 1024 * 1024, // 7z 為了讀一個小檔，最多解開 1 MB
+};
+
+class ArchiveError extends Error {
+  constructor(reason, detail) { super(detail || reason); this.reason = reason; this.detail = detail || ''; }
+}
+const corrupt = (detail) => new ArchiveError('corrupt', detail);
+
+// ---- 讀檔：好幾個分卷接成一個（Blob 接起來不會真的讀內容） ----
+function makeSource(blobs) {
+  const blob = blobs.length === 1 ? blobs[0] : new Blob(blobs);
+  return {
+    size: blob.size,
+    async read(off, len) {
+      if (off < 0 || len < 0 || off + len > blob.size) throw corrupt('讀取位置超出檔案');
+      return new Uint8Array(await blob.slice(off, off + len).arrayBuffer());
+    },
+  };
+}
+
+// RAR 的標頭散在檔案各處，一次讀 64 KB 放著，小檔很多時不用每個標頭都去讀一次檔案
+// （Android 上每次讀檔都有固定的等待時間）
+function bufferedSource(src, chunk = 65536) {
+  let winStart = 0, win = new Uint8Array(0);
+  return {
+    size: src.size,
+    async read(off, len) {
+      if (off >= winStart && off + len <= winStart + win.length) return win.subarray(off - winStart, off - winStart + len);
+      if (len > chunk) return src.read(off, len);
+      winStart = off;
+      win = await src.read(off, Math.min(chunk, src.size - off));
+      if (len > win.length) throw corrupt('讀取位置超出檔案');
+      return win.subarray(0, len);
+    },
+  };
+}
+
+const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+const u64 = (b, o) => u32(b, o) + u32(b, o + 4) * 0x100000000;
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(b, start = 0, end = b.length) {
+  let c = 0xFFFFFFFF;
+  for (let i = start; i < end; i++) c = CRC_TABLE[(c ^ b[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+// 檔名編碼：UTF-8 讀得通就用 UTF-8，不然當日文 Windows 的 Shift-JIS，再不行就逐位元組
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+let SJIS = null;
+try { SJIS = new TextDecoder('shift_jis', { fatal: true }); } catch { SJIS = null; }
+function decodeName(bytes, utf8Flag) {
+  if (utf8Flag) return new TextDecoder('utf-8').decode(bytes);
+  try { return UTF8.decode(bytes); } catch { /* 不是 UTF-8 */ }
+  if (SJIS) { try { return SJIS.decode(bytes); } catch { /* 不是 Shift-JIS */ } }
+  return Array.from(bytes, (c) => String.fromCharCode(c)).join('');
+}
+const cleanPath = (p) => p.replace(/\\/g, '/').replace(/^\/+/, '');
+
+// ---- 分辨格式和分卷 ----
+// 回傳 { kind, base, index }：index 是分卷順序（0 起算），單一檔為 0
+const MAX_VOLUMES = 999;
+function classify(name) {
+  const info = classifyRaw(name);
+  // 卷號從檔名來，太大的不合理（也避免後面數缺卷時跑太久）
+  if (info && (info.index < -1 || info.index > MAX_VOLUMES)) return null;
+  return info;
+}
+function classifyRaw(name) {
+  const n = name.toLowerCase();
+  let m;
+  if ((m = /^(.*)\.part(\d+)\.rar$/.exec(n))) return { kind: 'rar', base: m[1], index: Number(m[2]) - 1, partStyle: true };
+  if ((m = /^(.*)\.rar$/.exec(n))) return { kind: 'rar', base: m[1], index: 0 };
+  if ((m = /^(.*)\.r(\d\d)$/.exec(n))) return { kind: 'rar', base: m[1], index: Number(m[2]) + 1 };
+  if ((m = /^(.*)\.7z\.(\d{3})$/.exec(n))) return { kind: '7z', base: m[1], index: Number(m[2]) - 1 };
+  if ((m = /^(.*)\.7z$/.exec(n))) return { kind: '7z', base: m[1], index: 0 };
+  if ((m = /^(.*)\.z(\d\d)$/.exec(n))) return { kind: 'zip', base: m[1], index: Number(m[2]) - 1, zipPart: true };
+  if ((m = /^(.*)\.zip$/.exec(n))) return { kind: 'zip', base: m[1], index: -1 }; // 分卷 zip 的 .zip 是最後一卷
+  return null;
+}
+const isArchiveName = (name) => classify(String(name)) !== null;
+
+async function listArchive(files) {
+  const list = Array.from(files || []);
+  if (list.length === 0) return { ok: false, reason: 'notArchive' };
+  const parts = list.map((f) => ({ file: f, info: classify(f.name || '') }));
+  const bad = parts.find((p) => !p.info);
+  if (bad) return { ok: false, reason: 'notArchive', name: bad.file.name };
+  const kinds = new Set(parts.map((p) => p.info.kind + '|' + p.info.base));
+  if (kinds.size > 1) return { ok: false, reason: 'mixed' };
+  const { kind } = parts[0].info;
+  const name = displayName(parts);
+  try {
+    let res;
+    if (kind === 'zip') res = await listZip(parts);
+    else if (kind === 'rar') res = await listRar(parts);
+    else res = await list7z(parts);
+    if (res.entries.length > ARCHIVE_LIMITS.maxEntries) return { ok: false, reason: 'tooMany', count: res.entries.length };
+    return { ok: true, format: kind, name, volumes: parts.length, ...res, encrypted: res.entries.some((e) => e.encrypted) };
+  } catch (err) {
+    if (err instanceof ArchiveError) return { ok: false, reason: err.reason, detail: err.detail, known: true, missing: err.missing, format: kind, name };
+    return { ok: false, reason: 'corrupt', detail: String(err && err.message || err), format: kind, name };
+  }
+}
+
+function displayName(parts) {
+  const first = parts.slice().sort((a, b) => order(a.info) - order(b.info))[0];
+  return first.file.name;
+}
+const order = (info) => (info.index < 0 ? 1e9 : info.index);
+
+// 分卷要從第 1 卷連續排下去；回傳 0～upTo（含）之間缺的卷號（1 起算）
+function missingIndexes(indexes, upTo = Math.max(...indexes)) {
+  const have = new Set(indexes);
+  const miss = [];
+  for (let i = 0; i <= upTo; i++) if (!have.has(i)) miss.push(i + 1);
+  return miss;
+}
+
+// ================= ZIP =================
+async function listZip(parts) {
+  // 分卷 zip：.z01、.z02 … 最後是 .zip；全部照順序接起來
+  const last = parts.filter((p) => p.info.index === -1);
+  if (last.length !== 1) throw Object.assign(new ArchiveError('missingVolumes', '分卷 zip 要連最後的 .zip 一起選'), { missing: ['.zip'] });
+  const zparts = parts.filter((p) => p.info.zipPart).sort((a, b) => a.info.index - b.info.index);
+  const ordered = [...zparts, last[0]];
+  const diskSizes = ordered.map((p) => p.file.size);
+  const src = makeSource(ordered.map((p) => p.file));
+
+  if (src.size < 22) throw corrupt('檔案太小，不是完整的 zip');
+  // 目錄結尾在最後面；先讀最後 1 KB，找不到（後面有很長的註解）再讀到 64 KB
+  let tail, eocd = -1;
+  for (const want of [1024 + 22, 65535 + 22]) {
+    const tailLen = Math.min(src.size, want);
+    tail = await src.read(src.size - tailLen, tailLen);
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tail[i] === 0x50 && tail[i + 1] === 0x4b && tail[i + 2] === 5 && tail[i + 3] === 6) { eocd = i; break; }
+    }
+    if (eocd >= 0 || tailLen === src.size) break;
+  }
+  if (eocd < 0) throw corrupt('找不到 zip 的目錄結尾，可能沒下載完整');
+  let diskNo = u16(tail, eocd + 4);
+  let cdDisk = u16(tail, eocd + 6);
+  let total = u16(tail, eocd + 10);
+  let cdSize = u32(tail, eocd + 12);
+  let cdOff = u32(tail, eocd + 16);
+  // ZIP64
+  if (total === 0xFFFF || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF || diskNo === 0xFFFF) {
+    const loc = eocd - 20;
+    if (loc < 0 || u32(tail, loc) !== 0x07064b50) throw corrupt('ZIP64 目錄位置不對');
+    const z64Disk = u32(tail, loc + 4);
+    const z64Off = u64(tail, loc + 8);
+    const base = diskBase(diskSizes, z64Disk);
+    const rec = await src.read(base + z64Off, 56);
+    if (u32(rec, 0) !== 0x06064b50) throw corrupt('ZIP64 目錄結尾不對');
+    diskNo = u32(rec, 16); cdDisk = u32(rec, 20);
+    total = u64(rec, 32); cdSize = u64(rec, 40); cdOff = u64(rec, 48);
+  }
+  if (diskNo + 1 !== ordered.length) {
+    if (ordered.length === 1 && diskNo > 0) {
+      throw Object.assign(new ArchiveError('missingVolumes', `這是分卷 zip 的最後一卷，前面還有 ${diskNo} 卷沒選到`), { missing: range(1, diskNo).map((n) => '.z' + String(n).padStart(2, '0')) });
+    }
+    const miss = missingIndexes(zparts.map((p) => p.info.index), diskNo - 1);
+    throw Object.assign(new ArchiveError('missingVolumes', '分卷 zip 不齊'), { missing: miss.map((n) => '.z' + String(n).padStart(2, '0')) });
+  }
+  if (total > ARCHIVE_LIMITS.maxEntries) throw new ArchiveError('tooMany');
+  if (cdSize > ARCHIVE_LIMITS.maxDirBytes) throw corrupt('目錄太大');
+  const cdAbs = diskBase(diskSizes, cdDisk) + cdOff;
+  if (cdAbs + cdSize > src.size) throw corrupt('目錄位置超出檔案，可能沒下載完整');
+  const cd = await src.read(cdAbs, cdSize);
+
+  const entries = [];
+  let p = 0;
+  for (let i = 0; i < total; i++) {
+    if (p + 46 > cd.length || u32(cd, p) !== 0x02014b50) throw corrupt('zip 目錄內容不對');
+    const flags = u16(cd, p + 8);
+    const method = u16(cd, p + 10);
+    let comp = u32(cd, p + 20);
+    let size = u32(cd, p + 24);
+    const nameLen = u16(cd, p + 28);
+    const extraLen = u16(cd, p + 30);
+    const commentLen = u16(cd, p + 32);
+    let disk = u16(cd, p + 34);
+    let local = u32(cd, p + 42);
+    const nameBytes = cd.subarray(p + 46, p + 46 + nameLen);
+    const extra = cd.subarray(p + 46 + nameLen, p + 46 + nameLen + extraLen);
+    let path = decodeName(nameBytes, (flags & 0x0800) !== 0);
+    // 擴充欄位：0x0001 ZIP64 大小、0x7075 Unicode 檔名
+    for (let q = 0; q + 4 <= extra.length;) {
+      const id = u16(extra, q), len = u16(extra, q + 2);
+      const d = extra.subarray(q + 4, q + 4 + len);
+      if (id === 0x0001) {
+        let k = 0;
+        if (size === 0xFFFFFFFF && k + 8 <= d.length) { size = u64(d, k); k += 8; }
+        if (comp === 0xFFFFFFFF && k + 8 <= d.length) { comp = u64(d, k); k += 8; }
+        if (local === 0xFFFFFFFF && k + 8 <= d.length) { local = u64(d, k); k += 8; }
+        if (disk === 0xFFFF && k + 4 <= d.length) { disk = u32(d, k); }
+      } else if (id === 0x7075 && len > 5 && d[0] === 1) {
+        try { path = UTF8.decode(d.subarray(5)); } catch { /* 留原本的 */ }
+      }
+      q += 4 + len;
+    }
+    p += 46 + nameLen + extraLen + commentLen;
+    path = cleanPath(path);
+    if (!path || path.endsWith('/')) continue;
+    const encrypted = (flags & 1) !== 0;
+    const entry = { path, size, encrypted };
+    if (!encrypted && (method === 0 || method === 8) && size <= ARCHIVE_LIMITS.maxSmallFile && comp <= ARCHIVE_LIMITS.maxSmallFile * 4) {
+      const abs = diskBase(diskSizes, disk) + local;
+      entry.read = () => readZipEntry(src, abs, method, comp, size);
+    }
+    entries.push(entry);
+  }
+  return { entries };
+}
+
+const range = (a, b) => { const r = []; for (let i = a; i <= b; i++) r.push(i); return r; };
+function diskBase(sizes, disk) {
+  if (disk >= sizes.length) throw Object.assign(new ArchiveError('missingVolumes', '分卷 zip 不齊'), { missing: [] });
+  let s = 0;
+  for (let i = 0; i < disk; i++) s += sizes[i];
+  return s;
+}
+
+async function readZipEntry(src, abs, method, comp, size) {
+  const h = await src.read(abs, 30);
+  if (u32(h, 0) !== 0x04034b50) throw corrupt('zip 檔案標頭不對');
+  const dataStart = abs + 30 + u16(h, 26) + u16(h, 28);
+  const data = await src.read(dataStart, comp);
+  if (method === 0) return bytesToText(data);
+  if (typeof DecompressionStream !== 'function') return '';
+  // 一段一段解，超過上限就停（防止很小的壓縮資料解開變很大）
+  const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const out = new Uint8Array(ARCHIVE_LIMITS.maxSmallFile);
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (n + value.length > out.length) { await reader.cancel(); throw corrupt('檔案比目錄寫的大'); }
+    out.set(value, n); n += value.length;
+  }
+  return bytesToText(out.subarray(0, Math.min(n, size)));
+}
+const bytesToText = (b) => decodeName(b, false);
+
+// ================= RAR =================
+const RAR5_SIG = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
+const RAR4_SIG = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
+const startsWith = (b, sig) => sig.every((v, i) => b[i] === v);
+
+async function listRar(parts) {
+  const vols = [];
+  for (const p of parts) {
+    const src = bufferedSource(makeSource([p.file]));
+    const head = await src.read(0, Math.min(8, src.size));
+    if (startsWith(head, RAR5_SIG)) vols.push({ p, ...(await readRar5(src)) });
+    else if (startsWith(head, RAR4_SIG)) vols.push({ p, ...(await readRar4(src)) });
+    else throw corrupt(`${p.file.name} 不是 RAR 檔`);
+  }
+  // 卷號：RAR5 寫在主標頭；RAR4 照檔名順序
+  for (const v of vols) if (v.volNo == null) v.volNo = v.p.info.index;
+  vols.sort((a, b) => a.volNo - b.volNo);
+  const isVolume = vols.some((v) => v.isVolume);
+  if (isVolume || vols.length > 1) {
+    const nums = vols.map((v) => v.volNo);
+    const miss = missingIndexes(nums);
+    const lastHasMore = vols[vols.length - 1].moreVolumes;
+    if (miss.length || lastHasMore || new Set(nums).size !== nums.length) {
+      const err = new ArchiveError('missingVolumes', 'RAR 分卷不齊');
+      err.missing = miss.map((n) => 'part' + n);
+      if (lastHasMore) err.missing.push(`part${vols[vols.length - 1].volNo + 2} 以後`);
+      throw err;
+    }
+  }
+  const seen = new Set();
+  const entries = [];
+  for (const v of vols) {
+    for (const e of v.entries) {
+      if (e.splitBefore) continue; // 前一卷已經列過
+      if (seen.has(e.path)) continue;
+      seen.add(e.path);
+      entries.push(e);
+    }
+  }
+  return { entries };
+}
+
+// RAR5 的可變長度整數（每位元組 7 位，最高位表示還有下一個）
+function vint(b, pos) {
+  let v = 0, mul = 1;
+  for (let i = 0; i < 10; i++) {
+    if (pos.p >= b.length) throw corrupt('RAR 標頭提早結束');
+    const c = b[pos.p++];
+    v += (c & 0x7F) * mul;
+    mul *= 128;
+    if (!(c & 0x80)) return v;
+  }
+  throw corrupt('RAR 標頭數字太長');
+}
+
+async function readRar5(src) {
+  let off = 8;
+  const out = { entries: [], isVolume: false, volNo: null, moreVolumes: false };
+  let guard = 0;
+  while (off < src.size) {
+    if (++guard > ARCHIVE_LIMITS.maxEntries * 2 + 10) throw new ArchiveError('tooMany');
+    const pre = await src.read(off, Math.min(7, src.size - off));
+    if (pre.length < 5) throw corrupt('RAR 標頭提早結束');
+    const pp = { p: 4 };
+    const hsize = vint(pre, pp);
+    if (hsize < 1 || hsize > 2 * 1024 * 1024) throw corrupt('RAR 標頭大小不對');
+    const total = pp.p + hsize;
+    if (off + total > src.size) throw corrupt('RAR 標頭超出檔案，可能沒下載完整');
+    const h = await src.read(off, total);
+    if (crc32(h, 4, total) !== u32(h, 0)) throw corrupt('RAR 標頭檢查碼不對');
+    const q = { p: pp.p };
+    const type = vint(h, q);
+    const hflags = vint(h, q);
+    const extraSize = hflags & 0x0001 ? vint(h, q) : 0;
+    const dataSize = hflags & 0x0002 ? vint(h, q) : 0;
+    const dataStart = off + total;
+    if (type === 4) throw new ArchiveError('password', 'RAR 的檔名也加密了');
+    if (type === 1) {
+      const aflags = vint(h, q);
+      out.isVolume = (aflags & 0x0001) !== 0;
+      out.volNo = aflags & 0x0002 ? vint(h, q) : (out.isVolume ? 0 : null);
+    } else if (type === 2) {
+      const fflags = vint(h, q);
+      const size = vint(h, q);
+      vint(h, q); // 屬性
+      if (fflags & 0x0002) q.p += 4; // 修改時間
+      if (fflags & 0x0004) q.p += 4; // CRC
+      const comp = vint(h, q);
+      vint(h, q); // 系統
+      const nameLen = vint(h, q);
+      if (q.p + nameLen > h.length) throw corrupt('RAR 檔名超出標頭');
+      const path = cleanPath(new TextDecoder('utf-8').decode(h.subarray(q.p, q.p + nameLen)));
+      q.p += nameLen;
+      // 擴充區在標頭最後面：類型 0x01 是檔案加密
+      let encrypted = false;
+      const extraEnd = h.length;
+      for (let r = { p: Math.max(q.p, h.length - extraSize) }; r.p < extraEnd;) {
+        const recSize = vint(h, r);
+        const recStart = r.p;
+        const recType = vint(h, r);
+        if (recType === 0x01) encrypted = true;
+        r.p = recStart + recSize;
+      }
+      const isDir = (fflags & 0x0001) !== 0;
+      if (!isDir && path) {
+        const entry = { path, size, encrypted, splitBefore: (hflags & 0x0008) !== 0 };
+        const method = (comp >>> 7) & 7;
+        const split = (hflags & 0x0018) !== 0;
+        if (!encrypted && !split && method === 0 && size <= ARCHIVE_LIMITS.maxSmallFile && dataSize === size) {
+          entry.read = async () => bytesToText(await src.read(dataStart, dataSize));
+        }
+        out.entries.push(entry);
+        if (out.entries.length > ARCHIVE_LIMITS.maxEntries) throw new ArchiveError('tooMany');
+      }
+    } else if (type === 5) {
+      const eflags = vint(h, q);
+      out.moreVolumes = (eflags & 0x0001) !== 0;
+      return out;
+    }
+    off = dataStart + dataSize;
+  }
+  // 沒有結尾標頭：分卷的中間卷不會這樣，當成沒下載完整
+  throw corrupt('RAR 沒有結尾，可能沒下載完整');
+}
+
+// RAR 1.5～4.x：區塊標頭 = CRC16、類型、旗標、大小（＋旗標 0x8000 時的附加大小）
+async function readRar4(src) {
+  let off = 7, sawMain = false;
+  const out = { entries: [], isVolume: false, volNo: null, moreVolumes: false };
+  let guard = 0;
+  while (off + 7 <= src.size) {
+    if (++guard > ARCHIVE_LIMITS.maxEntries * 2 + 10) throw new ArchiveError('tooMany');
+    const pre = await src.read(off, 7);
+    const type = pre[2];
+    const flags = u16(pre, 3);
+    const hsize = u16(pre, 5);
+    if (hsize < 7 || off + hsize > src.size) throw corrupt('RAR 標頭大小不對');
+    const h = await src.read(off, hsize);
+    if ((crc32(h, 2, hsize) & 0xFFFF) !== u16(h, 0)) throw corrupt('RAR 標頭檢查碼不對');
+    let add = 0;
+    if (flags & 0x8000 && hsize >= 11) add = u32(h, 7);
+    if (type === 0x73) {
+      sawMain = true;
+      if (flags & 0x0080) throw new ArchiveError('password', 'RAR 的檔名也加密了');
+      out.isVolume = (flags & 0x0001) !== 0;
+    } else if (type === 0x74) {
+      if (hsize < 32) throw corrupt('RAR 檔案標頭太短');
+      let pack = u32(h, 7);
+      let size = u32(h, 11);
+      const method = h[25];
+      const nameLen = u16(h, 26);
+      let p = 32;
+      if (flags & 0x0100) { pack += u32(h, 32) * 0x100000000; size += u32(h, 36) * 0x100000000; p += 8; add = pack; }
+      if (p + nameLen > hsize) throw corrupt('RAR 檔名超出標頭');
+      let nameBytes = h.subarray(p, p + nameLen);
+      if (flags & 0x0200) { const z = nameBytes.indexOf(0); if (z >= 0) nameBytes = nameBytes.subarray(0, z); }
+      const path = cleanPath(decodeName(nameBytes, false));
+      const isDir = (flags & 0x00E0) === 0x00E0;
+      if (!isDir && path) {
+        const encrypted = (flags & 0x0004) !== 0;
+        const entry = { path, size, encrypted, splitBefore: (flags & 0x0001) !== 0 };
+        const dataStart = off + hsize;
+        if (!encrypted && !(flags & 0x0003) && method === 0x30 && size <= ARCHIVE_LIMITS.maxSmallFile && pack === size) {
+          entry.read = async () => bytesToText(await src.read(dataStart, size));
+        }
+        out.entries.push(entry);
+        if (out.entries.length > ARCHIVE_LIMITS.maxEntries) throw new ArchiveError('tooMany');
+      }
+    } else if (type === 0x7B) {
+      out.moreVolumes = (flags & 0x0001) !== 0;
+      if (out.moreVolumes) out.isVolume = true;
+      return out;
+    }
+    off += hsize + add;
+  }
+  if (!sawMain) throw corrupt('RAR 開頭不完整');
+  if (off !== src.size) throw corrupt('RAR 資料超出檔案，可能沒下載完整');
+  return out; // 舊版 RAR 沒有結尾區塊
+}
+
+// ================= 7z =================
+const SZ_SIG = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C];
+const CODER_COPY = '00', CODER_LZMA = '030101', CODER_LZMA2 = '21', CODER_AES = '06f10701';
+
+async function list7z(parts) {
+  const sorted = parts.slice().sort((a, b) => a.info.index - b.info.index);
+  const multi = sorted.length > 1 || /\.7z\.\d{3}$/i.test(sorted[0].file.name);
+  if (multi) {
+    const miss = missingIndexes(sorted.map((p) => p.info.index));
+    if (miss.length) throw Object.assign(new ArchiveError('missingVolumes', '7z 分卷不齊'), { missing: miss.map((n) => String(n).padStart(3, '0')) });
+  }
+  const src = makeSource(sorted.map((p) => p.file));
+  if (src.size < 32) throw corrupt('檔案太小，不是完整的 7z');
+  const sh = await src.read(0, 32);
+  if (!startsWith(sh, SZ_SIG)) throw corrupt('不是 7z 檔');
+  if (crc32(sh, 12, 32) !== u32(sh, 8)) throw corrupt('7z 開頭的檢查碼不對');
+  const nextOff = u64(sh, 12), nextSize = u64(sh, 20), nextCrc = u32(sh, 28);
+  if (nextSize === 0) return { entries: [] };
+  if (32 + nextOff + nextSize > src.size) {
+    if (multi) throw Object.assign(new ArchiveError('missingVolumes', '7z 後面的分卷沒選到'), { missing: [`${String(sorted.length + 1).padStart(3, '0')} 以後`] });
+    throw corrupt('7z 的目錄超出檔案，可能沒下載完整');
+  }
+  if (nextSize > ARCHIVE_LIMITS.maxDirBytes) throw corrupt('目錄太大');
+  let hdr = await src.read(32 + nextOff, nextSize);
+  if (crc32(hdr) !== nextCrc) throw corrupt('7z 目錄的檢查碼不對');
+
+  for (let round = 0; round < 4 && hdr[0] === 0x17; round++) {
+    // 壓過的目錄：先讀它的串流資訊，解開後就是真正的目錄
+    const r = new SzReader(hdr, 1);
+    const si = readStreamsInfo(r);
+    if (si.folders.length !== 1) throw new ArchiveError('unsupported', '7z 目錄格式少見');
+    const folder = si.folders[0];
+    if (folder.coders.some((c) => c.id === CODER_AES)) throw new ArchiveError('password', '7z 的檔名也加密了');
+    if (!(si.packSizes[0] <= ARCHIVE_LIMITS.maxDirBytes) || !(folderUnpackSize(folder) <= ARCHIVE_LIMITS.maxDirBytes)) throw corrupt('目錄太大');
+    const packed = await src.read(32 + si.packPos, si.packSizes[0]);
+    hdr = decodeFolder(folder, packed);
+    if (folder.crc != null && crc32(hdr) !== folder.crc) throw corrupt('7z 目錄解開後檢查碼不對');
+  }
+  if (hdr[0] !== 0x01) throw corrupt('7z 目錄格式不對');
+  return parse7zHeader(hdr, src);
+}
+
+class SzReader {
+  constructor(b, p = 0) { this.b = b; this.p = p; }
+  byte() { if (this.p >= this.b.length) throw corrupt('7z 目錄提早結束'); return this.b[this.p++]; }
+  num() {
+    const first = this.byte();
+    let mask = 0x80, value = 0;
+    for (let i = 0; i < 8; i++) {
+      if ((first & mask) === 0) {
+        const high = first & (mask - 1);
+        return value + high * 2 ** (8 * i);
+      }
+      value += this.byte() * 2 ** (8 * i);
+      mask >>>= 1;
+    }
+    return value;
+  }
+  bytes(n) { if (this.p + n > this.b.length) throw corrupt('7z 目錄提早結束'); const s = this.b.subarray(this.p, this.p + n); this.p += n; return s; }
+  u32() { const v = u32(this.b, this.p); this.bytes(4); return v; }
+  bits(n) {
+    const out = new Array(n);
+    let mask = 0, cur = 0;
+    for (let i = 0; i < n; i++) {
+      if (mask === 0) { cur = this.byte(); mask = 0x80; }
+      out[i] = (cur & mask) !== 0;
+      mask >>>= 1;
+    }
+    return out;
+  }
+  defined(n) { const all = this.byte(); return all ? new Array(n).fill(true) : this.bits(n); }
+}
+
+const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+
+function readStreamsInfo(r) {
+  const si = { packPos: 0, packSizes: [], folders: [], subSizes: null, subCount: null };
+  for (;;) {
+    const id = r.num();
+    if (id === 0x00) break;
+    if (id === 0x06) { // PackInfo
+      si.packPos = r.num();
+      const n = r.num();
+      if (n > ARCHIVE_LIMITS.maxEntries) throw new ArchiveError('tooMany');
+      for (;;) {
+        const t = r.num();
+        if (t === 0x00) break;
+        if (t === 0x09) { for (let i = 0; i < n; i++) si.packSizes.push(r.num()); } else if (t === 0x0A) { const d = r.defined(n); d.forEach((x) => { if (x) r.u32(); }); } else throw corrupt('7z PackInfo 不對');
+      }
+    } else if (id === 0x07) { // UnpackInfo
+      if (r.num() !== 0x0B) throw corrupt('7z UnpackInfo 不對');
+      const n = r.num();
+      if (n > ARCHIVE_LIMITS.maxEntries) throw new ArchiveError('tooMany');
+      if (r.byte() !== 0) throw new ArchiveError('unsupported', '7z 外部資料');
+      for (let i = 0; i < n; i++) si.folders.push(readFolder(r));
+      if (r.num() !== 0x0C) throw corrupt('7z UnpackInfo 不對');
+      for (const f of si.folders) { f.unpackSizes = []; for (let i = 0; i < f.totalOut; i++) f.unpackSizes.push(r.num()); }
+      for (;;) {
+        const t = r.num();
+        if (t === 0x00) break;
+        if (t === 0x0A) { const d = r.defined(n); d.forEach((x, i) => { if (x) si.folders[i].crc = r.u32(); }); } else throw corrupt('7z UnpackInfo 不對');
+      }
+    } else if (id === 0x08) { // SubStreamsInfo
+      const counts = si.folders.map(() => 1);
+      let t = r.num();
+      if (t === 0x0D) {
+        let sum = 0;
+        for (let i = 0; i < counts.length; i++) { counts[i] = r.num(); sum += counts[i]; }
+        if (sum > ARCHIVE_LIMITS.maxEntries) throw new ArchiveError('tooMany');
+        t = r.num();
+      }
+      const sizes = [];
+      for (let i = 0; i < si.folders.length; i++) {
+        const total = folderUnpackSize(si.folders[i]);
+        if (counts[i] === 0) continue;
+        let sum = 0;
+        if (t === 0x09) for (let k = 1; k < counts[i]; k++) { const s = r.num(); sizes.push(s); sum += s; }
+        sizes.push(total - sum);
+      }
+      if (t === 0x09) t = r.num();
+      while (t !== 0x00) {
+        if (t === 0x0A) {
+          let need = 0;
+          counts.forEach((c, i) => { need += c === 1 && si.folders[i].crc != null ? 0 : c; });
+          const d = r.defined(need); d.forEach((x) => { if (x) r.u32(); });
+        } else throw corrupt('7z SubStreamsInfo 不對');
+        t = r.num();
+      }
+      si.subCount = counts; si.subSizes = sizes;
+    } else throw corrupt('7z 串流資訊不對');
+  }
+  if (!si.subCount) { si.subCount = si.folders.map(() => 1); si.subSizes = si.folders.map(folderUnpackSize); }
+  return si;
+}
+
+function readFolder(r) {
+  const n = r.num();
+  if (n < 1 || n > 64) throw corrupt('7z 編碼器數量不對');
+  const coders = [];
+  let totalOut = 0, totalIn = 0;
+  for (let i = 0; i < n; i++) {
+    const flag = r.byte();
+    const id = hex(r.bytes(flag & 0x0F));
+    let nIn = 1, nOut = 1;
+    if (flag & 0x10) { nIn = r.num(); nOut = r.num(); }
+    const props = flag & 0x20 ? r.bytes(r.num()) : null;
+    if (flag & 0x80) throw new ArchiveError('unsupported', '7z 編碼器格式少見');
+    coders.push({ id, props, nIn, nOut });
+    totalIn += nIn; totalOut += nOut;
+  }
+  const bindPairs = [];
+  for (let i = 0; i < totalOut - 1; i++) bindPairs.push([r.num(), r.num()]);
+  const numPacked = totalIn - (totalOut - 1);
+  if (numPacked < 1) throw corrupt('7z 編碼器設定不對');
+  if (numPacked > 1) for (let i = 0; i < numPacked; i++) r.num();
+  return { coders, totalOut, bindPairs, numPacked };
+}
+
+// 這一塊解開後的大小：沒被別的編碼器接走的那個輸出
+function folderUnpackSize(f) {
+  for (let i = f.unpackSizes.length - 1; i >= 0; i--) {
+    if (!f.bindPairs.some(([, out]) => out === i)) return f.unpackSizes[i];
+  }
+  return 0;
+}
+
+// 只支援單一編碼器的 LZMA／LZMA2／不壓縮
+function decodeFolder(folder, packed) {
+  if (folder.coders.length !== 1) throw new ArchiveError('unsupported', '7z 編碼方式少見');
+  const c = folder.coders[0];
+  const size = folderUnpackSize(folder);
+  if (c.id === CODER_LZMA) return lzmaDecode(c.props, packed, size);
+  if (c.id === CODER_LZMA2) return lzma2Decode(packed, size);
+  if (c.id === CODER_COPY) return packed.subarray(0, size);
+  throw new ArchiveError('unsupported', '7z 編碼方式少見');
+}
+
+function parse7zHeader(hdr, src) {
+  const r = new SzReader(hdr, 1);
+  let si = null;
+  let t = r.num();
+  if (t === 0x02) { skipProps(r); t = r.num(); } // ArchiveProperties
+  if (t === 0x03) { readStreamsInfo(r); t = r.num(); } // AdditionalStreams（不用）
+  if (t === 0x04) { si = readStreamsInfo(r); t = r.num(); }
+  if (t === 0x00) return { entries: [] };
+  if (t !== 0x05) throw corrupt('7z 目錄格式不對');
+  const n = r.num();
+  if (n > ARCHIVE_LIMITS.maxEntries) throw new ArchiveError('tooMany');
+  let emptyStream = new Array(n).fill(false), emptyFile = null, names = null, attrs = null;
+  for (;;) {
+    const type = r.num();
+    if (type === 0x00) break;
+    const size = r.num();
+    const end = r.p + size;
+    if (end > hdr.length) throw corrupt('7z 目錄提早結束');
+    if (type === 0x0E) emptyStream = r.bits(n);
+    else if (type === 0x0F) emptyFile = r.bits(emptyStream.filter(Boolean).length);
+    else if (type === 0x11) {
+      if (r.byte() !== 0) throw new ArchiveError('unsupported', '7z 外部檔名');
+      names = [];
+      const dec = new TextDecoder('utf-16le');
+      let start = r.p;
+      for (let i = r.p; i + 1 < end && names.length < n; i += 2) {
+        if (hdr[i] === 0 && hdr[i + 1] === 0) { names.push(dec.decode(hdr.subarray(start, i))); start = i + 2; }
+      }
+    } else if (type === 0x15) {
+      const d = r.defined(n);
+      if (r.byte() !== 0) throw new ArchiveError('unsupported', '7z 外部屬性');
+      attrs = d.map((x) => (x ? r.u32() : null));
+    }
+    r.p = end;
+  }
+  if (!names || names.length !== n) throw corrupt('7z 檔名數量不對');
+
+  const folders = si ? si.folders : [];
+  const encryptedFolder = folders.map((f) => f.coders.some((c) => c.id === CODER_AES));
+  // 把有資料的檔案依序對到「哪一塊、塊內從哪裡開始」
+  // 每一塊的第一段壓縮資料在哪裡（一塊可能有好幾段，例如 exe 用的 BCJ2）
+  const packStart = [], packFirst = [];
+  if (si) {
+    let pos = 32 + si.packPos, k = 0;
+    for (const f of folders) {
+      packStart.push(pos); packFirst.push(k);
+      for (let j = 0; j < f.numPacked; j++) pos += si.packSizes[k++] || 0;
+    }
+  }
+  const entries = [];
+  let folderIdx = 0, inFolder = 0, inFolderOff = 0, sub = 0;
+  let emptyIdx = 0;
+  for (let i = 0; i < n; i++) {
+    const path = cleanPath(names[i]);
+    if (emptyStream[i]) {
+      const isFile = emptyFile ? emptyFile[emptyIdx] : false;
+      emptyIdx++;
+      const isDir = !isFile || (attrs && attrs[i] != null && (attrs[i] & 0x10) !== 0);
+      if (!isDir && path) entries.push({ path, size: 0, encrypted: false, read: async () => '' });
+      continue;
+    }
+    while (si && folderIdx < folders.length && inFolder >= si.subCount[folderIdx]) { folderIdx++; inFolder = 0; inFolderOff = 0; }
+    if (!si || folderIdx >= folders.length) throw corrupt('7z 檔案和資料對不起來');
+    const size = si.subSizes[sub++] || 0;
+    const encrypted = encryptedFolder[folderIdx];
+    const entry = { path, size, encrypted };
+    const f = folders[folderIdx];
+    const total = folderUnpackSize(f);
+    const psize = si.packSizes[packFirst[folderIdx]];
+    if (!encrypted && size <= ARCHIVE_LIMITS.maxSmallFile && total <= ARCHIVE_LIMITS.maxSolidBlock && psize <= ARCHIVE_LIMITS.maxSolidBlock * 2 && f.coders.length === 1
+      && [CODER_LZMA, CODER_LZMA2, CODER_COPY].includes(f.coders[0].id)) {
+      const fi = folderIdx, off = inFolderOff, start = packStart[folderIdx];
+      entry.read = async () => {
+        const data = decodeFolder(folders[fi], await src.read(start, psize));
+        return bytesToText(data.subarray(off, off + size));
+      };
+    }
+    entries.push(entry);
+    inFolder++; inFolderOff += size;
+  }
+  return { entries };
+}
+
+function skipProps(r) {
+  for (;;) { const t = r.num(); if (t === 0) return; r.bytes(r.num()); }
+}
+
 // ---- app.js
 // 畫面：選資料夾 → 呼叫 detect → 顯示結果。所有文字都用 textContent，不把檔名當 HTML。
+
 
 
 const $ = (id) => document.getElementById(id);
@@ -603,7 +1601,9 @@ function el(tag, attrs, ...children) {
   return n;
 }
 
-const pathText = (p) => el('span', { class: 'path' }, p);
+// 檔名裡的控制字元和改變文字方向的字元換成「�」，畫面上看到的順序才會跟真的檔名一樣
+const SHOW_SAFE = /[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const pathText = (p) => el('span', { class: 'path' }, String(p).replace(SHOW_SAFE, '\uFFFD'));
 const joinPath = (rootName, rel) => [rootName, rel].filter(Boolean).join('/') || '（選的那一層）';
 
 function linkList(keys, tag = 'p') {
@@ -717,7 +1717,7 @@ function render(result) {
   } else if (result.status === 'unextracted') {
     out.append(el('div', { class: 'card' },
       el('h2', null, '還沒解壓縮'),
-      el('p', null, '這個資料夾裡主要是壓縮檔，看不到遊戲本體。請先解壓縮，再選解壓出來的資料夾。'),
+      el('p', null, '這個資料夾裡主要是壓縮檔，看不到遊戲本體。可以按上面的「選壓縮檔」直接選它（分卷要全部一起選），小幫手只讀裡面的檔名；或先解壓縮，再選解壓出來的資料夾。'),
       el('ul', null, result.examples.map((p) => el('li', null, pathText(p)))),
       el('p', null, 'Windows：'), linkList(['sevenzip']),
       el('p', null, 'Android：'), linkList(['rar']),
@@ -760,6 +1760,77 @@ function render(result) {
   for (const w of result.warnings || []) {
     const box = warningBox(w);
     if (box) out.append(box);
+  }
+}
+
+// ---- 壓縮檔 ----
+const ARCHIVE_REASON = {
+  notArchive: '這不是小幫手讀得懂的壓縮檔。請選 .zip、.rar、.7z（分卷是 .part1.rar、.r00、.7z.001、.z01 這類檔名）。',
+  mixed: '一次只能選同一組壓縮檔（同一個遊戲的分卷）。請分開選。',
+  password: '這個壓縮檔有密碼，而且連檔名都加密了，不輸入密碼看不到裡面有什麼。請先用 7-Zip 或 RAR 輸入作者給的密碼解壓，再選解壓出來的資料夾。',
+  missingVolumes: '分卷不齊，目錄讀不完整。請把同一組的分卷全部一起選，或先解壓。',
+  corrupt: '壓縮檔好像壞了或沒下載完整，讀不到目錄。請重新下載，或用 7-Zip／RAR 試著解壓看看。',
+  unsupported: '這個壓縮檔用了小幫手讀不懂的格式。請先解壓縮，再選解壓出來的資料夾。',
+  tooMany: '壓縮檔裡的檔案太多（超過 20 萬個），請先解壓，再選進遊戲資料夾。',
+};
+
+function archiveErrorCard(res) {
+  const card = el('div', { class: 'card' },
+    el('h2', null, '請先解壓縮'),
+    el('p', null, ARCHIVE_REASON[res.reason] || ARCHIVE_REASON.corrupt));
+  if (res.name) card.append(el('p', null, '選的檔案：', pathText(res.name)));
+  if (res.reason === 'missingVolumes' && res.missing && res.missing.length) {
+    card.append(el('p', null, '缺少：', res.missing.join('、')));
+  }
+  if (res.detail && res.known && res.reason !== 'password') card.append(el('p', { class: 'src' }, `（${res.detail}）`));
+  card.append(el('p', null, 'Windows：'), linkList(['sevenzip']), el('p', null, 'Android：'), linkList(['rar']));
+  return card;
+}
+
+async function onPickArchive(ev) {
+  const seq = ++pickSeq;
+  const input = ev.target;
+  const files = Array.from(input.files || []);
+  const status = $('status');
+  input.value = '';
+  if (files.length === 0) {
+    status.textContent = '沒有選到檔案。如果剛剛按了取消，再選一次就好。';
+    $('result').replaceChildren();
+    return;
+  }
+  status.textContent = '正在讀壓縮檔的目錄（不解壓）…';
+  const t0 = performance.now();
+  try {
+    const res = await listArchive(files);
+    if (seq !== pickSeq) return;
+    if (!res.ok) {
+      $('result').replaceChildren(archiveErrorCard(res));
+      status.textContent = '讀不到壓縮檔的目錄。';
+      document.body.dataset.result = 'archive-' + res.reason;
+      return;
+    }
+    const top = res.name;
+    const byPath = new Map();
+    const entries = res.entries.map((e) => {
+      const path = top + '/' + e.path;
+      byPath.set(path, e);
+      return { path, size: e.size };
+    });
+    const result = await detect(entries, {
+      readText: (p) => { const e = byPath.get(p); return e && e.read ? e.read() : Promise.resolve(''); },
+    });
+    if (seq !== pickSeq) return;
+    render(result);
+    const notes = [el('p', null, '從壓縮檔 ', pathText(top), res.volumes > 1 ? `（${res.volumes} 個分卷）` : '', ' 的目錄判斷，沒有解壓。玩之前還是要先解壓。')];
+    if (res.encrypted) notes.push(el('p', null, el('strong', null, '這個壓縮檔有密碼。'), '檔名看得到，所以判斷照樣可以做；解壓時要輸入作者給的密碼。'));
+    $('result').prepend(el('div', { class: 'warn archive-note' }, notes));
+    const ms = Math.round(performance.now() - t0);
+    status.textContent = `讀了壓縮檔的目錄：${res.entries.length.toLocaleString()} 個檔案（${ms} 毫秒）。`;
+    document.body.dataset.result = result.status;
+  } catch (err) {
+    if (seq !== pickSeq) return;
+    status.textContent = '讀壓縮檔時出錯：' + (err && err.message ? err.message : String(err));
+    document.body.dataset.result = 'error';
   }
 }
 
@@ -806,6 +1877,7 @@ function init() {
   const input = $('pick');
   if (!('webkitdirectory' in input)) $('unsupported').hidden = false;
   input.addEventListener('change', onPick);
+  $('pickArchive').addEventListener('change', onPickArchive);
 }
 
 init();

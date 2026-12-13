@@ -16,11 +16,13 @@ function stripModule(code) {
 }
 
 const js = '\n(() => {\n"use strict";\n' +
-  ['engines.js', 'detect.js', 'app.js'].map((f) => `// ---- ${f}\n` + stripModule(src(f))).join('\n') +
+  ['engines.js', 'detect.js', 'lzma.js', 'archive.js', 'app.js'].map((f) => `// ---- ${f}\n` + stripModule(src(f))).join('\n') +
   '\n})();\n';
 const css = '\n' + src('style.css');
 
 if (js.includes('</script') || css.includes('</style')) throw new Error('程式裡不能出現結束標籤');
+// NUL 這類控制字元會被 HTML 解析器換掉，雜湊就對不上（程式裡要寫成 \u0000 這種跳脫寫法）
+if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(js + css)) throw new Error('程式裡不能有控制字元，請改用跳脫寫法');
 // <!-- 和 <script 會讓 HTML 解析器改變 script 內容的切法，雜湊就對不上（Codex 審查建議）
 if (/<!--|<script/i.test(js)) throw new Error('程式裡不能出現 <!-- 或 <script');
 // 合併後不能殘留模組語法（多行 import、export default 這類 stripModule 處理不到的寫法）

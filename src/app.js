@@ -1,6 +1,7 @@
 // 畫面：選資料夾 → 呼叫 detect → 顯示結果。所有文字都用 textContent，不把檔名當 HTML。
 import { ENGINES, LINKS, WINLATOR_TIPS, JOIPLAY_TROUBLE, SINGLE_EXE_TIPS, CONFIDENCE_LABEL, DATA_DATE } from './engines.js';
 import { detect } from './detect.js';
+import { listArchive } from './archive.js';
 
 const $ = (id) => document.getElementById(id);
 const SHELLS = ['nwjs', 'electron', 'html5'];
@@ -22,7 +23,9 @@ function el(tag, attrs, ...children) {
   return n;
 }
 
-const pathText = (p) => el('span', { class: 'path' }, p);
+// 檔名裡的控制字元和改變文字方向的字元換成「�」，畫面上看到的順序才會跟真的檔名一樣
+const SHOW_SAFE = /[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const pathText = (p) => el('span', { class: 'path' }, String(p).replace(SHOW_SAFE, '\uFFFD'));
 const joinPath = (rootName, rel) => [rootName, rel].filter(Boolean).join('/') || '（選的那一層）';
 
 function linkList(keys, tag = 'p') {
@@ -136,7 +139,7 @@ function render(result) {
   } else if (result.status === 'unextracted') {
     out.append(el('div', { class: 'card' },
       el('h2', null, '還沒解壓縮'),
-      el('p', null, '這個資料夾裡主要是壓縮檔，看不到遊戲本體。請先解壓縮，再選解壓出來的資料夾。'),
+      el('p', null, '這個資料夾裡主要是壓縮檔，看不到遊戲本體。可以按上面的「選壓縮檔」直接選它（分卷要全部一起選），小幫手只讀裡面的檔名；或先解壓縮，再選解壓出來的資料夾。'),
       el('ul', null, result.examples.map((p) => el('li', null, pathText(p)))),
       el('p', null, 'Windows：'), linkList(['sevenzip']),
       el('p', null, 'Android：'), linkList(['rar']),
@@ -179,6 +182,77 @@ function render(result) {
   for (const w of result.warnings || []) {
     const box = warningBox(w);
     if (box) out.append(box);
+  }
+}
+
+// ---- 壓縮檔 ----
+const ARCHIVE_REASON = {
+  notArchive: '這不是小幫手讀得懂的壓縮檔。請選 .zip、.rar、.7z（分卷是 .part1.rar、.r00、.7z.001、.z01 這類檔名）。',
+  mixed: '一次只能選同一組壓縮檔（同一個遊戲的分卷）。請分開選。',
+  password: '這個壓縮檔有密碼，而且連檔名都加密了，不輸入密碼看不到裡面有什麼。請先用 7-Zip 或 RAR 輸入作者給的密碼解壓，再選解壓出來的資料夾。',
+  missingVolumes: '分卷不齊，目錄讀不完整。請把同一組的分卷全部一起選，或先解壓。',
+  corrupt: '壓縮檔好像壞了或沒下載完整，讀不到目錄。請重新下載，或用 7-Zip／RAR 試著解壓看看。',
+  unsupported: '這個壓縮檔用了小幫手讀不懂的格式。請先解壓縮，再選解壓出來的資料夾。',
+  tooMany: '壓縮檔裡的檔案太多（超過 20 萬個），請先解壓，再選進遊戲資料夾。',
+};
+
+function archiveErrorCard(res) {
+  const card = el('div', { class: 'card' },
+    el('h2', null, '請先解壓縮'),
+    el('p', null, ARCHIVE_REASON[res.reason] || ARCHIVE_REASON.corrupt));
+  if (res.name) card.append(el('p', null, '選的檔案：', pathText(res.name)));
+  if (res.reason === 'missingVolumes' && res.missing && res.missing.length) {
+    card.append(el('p', null, '缺少：', res.missing.join('、')));
+  }
+  if (res.detail && res.known && res.reason !== 'password') card.append(el('p', { class: 'src' }, `（${res.detail}）`));
+  card.append(el('p', null, 'Windows：'), linkList(['sevenzip']), el('p', null, 'Android：'), linkList(['rar']));
+  return card;
+}
+
+async function onPickArchive(ev) {
+  const seq = ++pickSeq;
+  const input = ev.target;
+  const files = Array.from(input.files || []);
+  const status = $('status');
+  input.value = '';
+  if (files.length === 0) {
+    status.textContent = '沒有選到檔案。如果剛剛按了取消，再選一次就好。';
+    $('result').replaceChildren();
+    return;
+  }
+  status.textContent = '正在讀壓縮檔的目錄（不解壓）…';
+  const t0 = performance.now();
+  try {
+    const res = await listArchive(files);
+    if (seq !== pickSeq) return;
+    if (!res.ok) {
+      $('result').replaceChildren(archiveErrorCard(res));
+      status.textContent = '讀不到壓縮檔的目錄。';
+      document.body.dataset.result = 'archive-' + res.reason;
+      return;
+    }
+    const top = res.name;
+    const byPath = new Map();
+    const entries = res.entries.map((e) => {
+      const path = top + '/' + e.path;
+      byPath.set(path, e);
+      return { path, size: e.size };
+    });
+    const result = await detect(entries, {
+      readText: (p) => { const e = byPath.get(p); return e && e.read ? e.read() : Promise.resolve(''); },
+    });
+    if (seq !== pickSeq) return;
+    render(result);
+    const notes = [el('p', null, '從壓縮檔 ', pathText(top), res.volumes > 1 ? `（${res.volumes} 個分卷）` : '', ' 的目錄判斷，沒有解壓。玩之前還是要先解壓。')];
+    if (res.encrypted) notes.push(el('p', null, el('strong', null, '這個壓縮檔有密碼。'), '檔名看得到，所以判斷照樣可以做；解壓時要輸入作者給的密碼。'));
+    $('result').prepend(el('div', { class: 'warn archive-note' }, notes));
+    const ms = Math.round(performance.now() - t0);
+    status.textContent = `讀了壓縮檔的目錄：${res.entries.length.toLocaleString()} 個檔案（${ms} 毫秒）。`;
+    document.body.dataset.result = result.status;
+  } catch (err) {
+    if (seq !== pickSeq) return;
+    status.textContent = '讀壓縮檔時出錯：' + (err && err.message ? err.message : String(err));
+    document.body.dataset.result = 'error';
   }
 }
 
@@ -225,6 +299,7 @@ function init() {
   const input = $('pick');
   if (!('webkitdirectory' in input)) $('unsupported').hidden = false;
   input.addEventListener('change', onPick);
+  $('pickArchive').addEventListener('change', onPickArchive);
 }
 
 init();
