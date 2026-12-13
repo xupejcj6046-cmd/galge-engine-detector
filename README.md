@@ -67,17 +67,33 @@
 | Winlator | <https://github.com/brunodev85/winlator/releases>（官方 GitHub） |
 | 解壓縮 | Windows：[7-Zip](https://www.7-zip.org/)；Android：[RARLAB 的 RAR](https://www.rarlab.com/download.htm) |
 
+### JoiPlay 跑不動 MV／MZ 時
+
+結果是 RPG Maker MV／MZ 時，結果頁會多一段「JoiPlay 跑不動時怎麼辦」：
+
+1. 先更新到作者 Patreon 上的最新版，只用 Patreon 的版本。舊版有過 MV／MZ 整批開不了的問題，1.20.580 修好。（官方 Patreon）
+2. 確認選到的是已經解開的遊戲資料夾，要看得到 `js` 資料夾和 `index.html`。只有一個大 exe 的是整包打包的遊戲，改用 Winlator 直接開。
+3. 遊戲用到電腦版專屬的東西（原生函式庫、Windows API、Node.js 模組）時，JoiPlay 可能跑不動。（官方 Patreon）小幫手看到 `.node` 原生模組或接 Steam 的 greenworks 時，會直接用黃色框提示。
+4. 回報問題時附上：JoiPlay 版本、有沒有 `www` 資料夾（小幫手會告訴你）、錯誤訊息截圖。
+
+只有一個 exe 的遊戲（例如用 [Enigma Virtual Box](https://enigmaprotector.com/en/aboutvb.html) 打包的），小幫手會說明原因，建議用 Winlator 直接開。網路上的解包工具都不是官方的，這裡不放連結。
+
 ### Winlator 建議設定
 
-從保守的開始，一次改一項：
+從保守的開始，一次改一項。「官方 README」是 [Winlator README](https://github.com/brunodev85/winlator#useful-tips) 的 Useful Tips；「經驗談」是找不到官方出處的常見做法。
 
+- 每款遊戲用 Winlator 主畫面的捷徑開，捷徑裡可以單獨設定這款遊戲。（官方 README）
 - 音效爆音：在容器設定把 ALSA／PulseAudio 的 average latency 調高。（官方 README）
 - 不穩定或閃退：Container Settings → Advanced 換 Box64 preset，先試 Stability。（官方 README）
 - Unity 遊戲：Box64 preset 用 Stability，或加執行參數 `-force-gfx-direct`。（官方 README）
-- Snapdragon 平板：圖形驅動選 Turnip。（常見說法）
-- 日文遊戲：容器語系設成日文（`LC_ALL=ja_JP.UTF-8`）並裝日文字型。（常見說法）
+- 低解析度的遊戲畫面不對：捷徑設定打開 Force Fullscreen。（官方 README）
+- 舊遊戲打不開：環境變數加 `MESA_EXTENSION_MAX_YEAR=2003`。（官方 README）
+- Snapdragon 平板：圖形驅動選 Turnip。（經驗談）
+- 日文遊戲：容器語系設成日文（`LC_ALL=ja_JP.UTF-8`）並裝日文字型。（經驗談）
 
-資料日期 2026-12-12。工具網址會變，下載前請確認是官方網站。
+DXVK 要不要開、解析度要設多少，官方 README 沒寫，小幫手也不寫。
+
+資料日期 2026-12-13。工具網址會變，下載前請確認是官方網站。
 
 ## 已知限制
 

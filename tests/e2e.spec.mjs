@@ -72,6 +72,53 @@ for (const [mode, url] of Object.entries(MODES)) {
       }
     });
 
+    test('MV 用到 greenworks：提示電腦版專屬模組，「JoiPlay 跑不動時怎麼辦」自動展開', async ({ page }) => {
+      const { requests, errors } = await open(page, url);
+      await pick(page, 'FakeMVSteam');
+      const result = page.locator('#result');
+      await expect(result).toContainText('電腦版專屬');
+      await expect(result).toContainText('lib/greenworks-win64.node');
+      const trouble = result.locator('details.trouble');
+      await expect(trouble).toHaveAttribute('open', '');
+      await expect(trouble).toContainText('1.20.580');
+      await expect(trouble).toContainText('有 www 資料夾');
+      await expect(trouble).toContainText('官方 Patreon');
+      expect(requests).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
+    test('好幾款遊戲時點開的 MV 也看得到 greenworks 提示', async ({ page }) => {
+      await open(page, url);
+      await pick(page, 'TwoGamesSteam');
+      await expect(page.locator('#result')).toContainText('好幾款遊戲');
+      await page.getByRole('button', { name: /RPG Maker MV/ }).click();
+      await expect(page.locator('#result .warn', { hasText: '電腦版專屬' })).toHaveCount(1);
+      await expect(page.locator('#result details.trouble')).toContainText('有 www 資料夾');
+    });
+
+    test('一般 MV：「JoiPlay 跑不動時怎麼辦」收起來；Winlator 建議標出處', async ({ page }) => {
+      await open(page, url);
+      await pick(page, 'FakeMV');
+      const result = page.locator('#result');
+      await expect(result.locator('details.trouble')).toHaveCount(1);
+      await expect(result.locator('details.trouble')).not.toHaveAttribute('open', '');
+      await expect(result.locator('.warn', { hasText: '電腦版專屬' })).toHaveCount(0);
+      await expect(result).toContainText('Force Fullscreen');
+      await expect(result).toContainText('經驗談');
+    });
+
+    test('單一 exe：說明打包原因，建議 Winlator，不放解包工具連結', async ({ page }) => {
+      await open(page, url);
+      await pick(page, 'OnlyExe');
+      const result = page.locator('#result');
+      await expect(result).toContainText('單一 exe 打包');
+      await expect(result).toContainText('Enigma Virtual Box');
+      await expect(result).toContainText('Game.exe');
+      const hrefs = await result.locator('a').evaluateAll((as) => as.map((a) => a.href));
+      expect(hrefs.length).toBeGreaterThan(0);
+      for (const h of hrefs) expect(h).toMatch(/^https:\/\/github\.com\/brunodev85\/winlator\//);
+    });
+
     test('Wolf：說明書的 index.html 不會干擾；第二階段引擎標「疑似」並給 Winlator 建議', async ({ page }) => {
       await open(page, url);
       await pick(page, 'FakeWolf');
@@ -125,6 +172,9 @@ test('截圖：電腦和平板寬度', async ({ page }) => {
   await page.screenshot({ path: join(here, '..', '實測', '截圖', 'e2e-電腦-MV結果.png'), fullPage: true });
   await page.setViewportSize({ width: 800, height: 1280 });
   await page.screenshot({ path: join(here, '..', '實測', '截圖', 'e2e-平板-MV結果.png'), fullPage: true });
+  await pick(page, 'FakeMVSteam');
+  await expect(page.locator('#result details.trouble')).toHaveAttribute('open', '');
+  await page.screenshot({ path: join(here, '..', '實測', '截圖', 'e2e-平板-MV-Steam提示.png'), fullPage: true });
 });
 
 test('對照組：拿掉安全規則時，收件伺服器真的收得到（證明上面的測試有效）', async ({ page }) => {

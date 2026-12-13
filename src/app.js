@@ -1,5 +1,5 @@
 // 畫面：選資料夾 → 呼叫 detect → 顯示結果。所有文字都用 textContent，不把檔名當 HTML。
-import { ENGINES, LINKS, WINLATOR_TIPS, CONFIDENCE_LABEL, DATA_DATE } from './engines.js';
+import { ENGINES, LINKS, WINLATOR_TIPS, JOIPLAY_TROUBLE, SINGLE_EXE_TIPS, CONFIDENCE_LABEL, DATA_DATE } from './engines.js';
 import { detect } from './detect.js';
 
 const $ = (id) => document.getElementById(id);
@@ -40,12 +40,34 @@ function toolBlock(tool) {
   ];
 }
 
+// 每條建議後面標出處（官方 README／官方 Patreon／經驗談…）
+const tipItems = (tips) => tips.map((t) => el('li', null, t.text, ' ', el('span', { class: 'src' }, `（${t.source}）`)));
+
 function winlatorTips(open) {
-  const d = el('details', open ? { open: '' } : null,
+  return el('details', open ? { open: '' } : null,
     el('summary', null, 'Winlator 建議設定（從保守的開始，一次改一項）'),
-    el('ul', null, WINLATOR_TIPS.map((t) => el('li', null, t.text, ' ', el('span', { class: 'src' }, `（${t.source}）`)))),
+    el('ul', null, tipItems(WINLATOR_TIPS)),
   );
-  return d;
+}
+
+// RPG Maker MV／MZ：JoiPlay 跑不動時的排查順序
+function joiplayTrouble(group, open) {
+  const seen = group.www === undefined ? null
+    : group.www ? '小幫手看到的：這款有 www 資料夾。'
+    : group.main.engine === 'mz' ? '小幫手看到的：這款沒有 www 資料夾（MZ 本來就沒有）。'
+    : '小幫手看到的：這款沒有 www 資料夾，遊戲檔在最上層。';
+  return el('details', { class: 'trouble', open: open ? '' : null },
+    el('summary', null, 'JoiPlay 跑不動時怎麼辦'),
+    el('ol', null, tipItems(JOIPLAY_TROUBLE)),
+    seen && el('p', { class: 'note' }, seen),
+  );
+}
+
+function nativeBox(examples) {
+  return el('div', { class: 'warn' },
+    el('strong', null, '這款可能用到電腦版專屬的模組。'),
+    '找到 Node.js 原生模組或接 Steam 的 greenworks。JoiPlay 官方說用到原生函式庫、Node.js 模組的遊戲可能跑不動；JoiPlay 開不了的話，改用 Winlator。找到的檔案：',
+    el('ul', null, examples.map((p) => el('li', null, pathText(p)))));
 }
 
 function groupCard(group, rootName) {
@@ -74,6 +96,9 @@ function groupCard(group, rootName) {
   if (meta.alt) {
     card.append(el('p', null, '備案：', el('strong', null, meta.alt.name), '　', linkList(meta.alt.links, 'span')));
   }
+  const native = group.native || [];
+  if (native.length) card.append(nativeBox(native));
+  if (c.engine === 'mv' || c.engine === 'mz') card.append(joiplayTrouble(group, native.length > 0));
   const usesWinlator = meta.android.winlator || (meta.alt && meta.alt.winlator);
   if (usesWinlator) card.append(winlatorTips(Boolean(meta.android.winlator)));
   return card;
@@ -88,6 +113,8 @@ function warningBox(w) {
         el('ul', null, w.examples.map((p) => el('li', null, pathText(p)))));
     case 'deep':
       return el('div', { class: 'warn' }, `資料夾太深，有 ${w.count} 個檔案在第 8 層以下沒有檢查。如果結果不對，請直接選進遊戲資料夾再試一次。`);
+    case 'nativeModules':
+      return null; // 已經在結果卡裡面顯示（nativeBox）
     case 'encrypted':
       return el('div', { class: 'warn' }, '這款的圖片、音樂有加密（很常見），遊戲本身會自己解開，照樣能玩。');
     case 'archivesInside':
@@ -117,7 +144,13 @@ function render(result) {
   } else if (result.status === 'singleExe' || result.status === 'unknown') {
     const card = el('div', { class: 'card' }, el('h2', null, '認不出來'));
     if (result.status === 'singleExe') {
-      card.append(el('p', null, '只看到一個 exe，可能是整包打成單一執行檔的遊戲（例如用 Enigma Virtual Box 打包的 RPG Maker MV），從檔名看不出引擎。'));
+      const exe = result.exe;
+      card.append(
+        el('p', null, '只看到一個 exe',
+          exe ? ['（', pathText(exe.rel), exe.mb >= 1 ? `，約 ${exe.mb.toLocaleString()} MB` : '', '）'] : '',
+          '，可能是整包打成單一執行檔的遊戲（例如用 Enigma Virtual Box 打包的 RPG Maker MV），從檔名看不出引擎。'),
+        el('h3', null, '單一 exe 打包'),
+        el('ul', null, tipItems(SINGLE_EXE_TIPS)));
     } else {
       card.append(el('p', null, '沒有找到認得的引擎特徵。資料夾裡最多的檔案類型：'),
         el('ul', null, (result.topExts || []).map(([e, n]) => el('li', null, `${e}：${n} 個`))));

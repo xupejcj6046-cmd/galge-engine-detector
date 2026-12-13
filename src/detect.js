@@ -91,7 +91,7 @@ export async function detect(entries, options = {}) {
   const iniByRoot = new Map(); // lower(root) -> file
 
   for (const f of files) {
-    if (depthOf(f.dir) >= LIMITS.maxDepth) { skippedDeep++; continue; }
+    if (depthOf(f.dir) >= LIMITS.maxDepth) { skippedDeep++; f.deep = true; continue; }
     const { bl, ext, dir, dl } = f;
 
     // RPG Maker MV／MZ
@@ -224,6 +224,13 @@ export async function detect(entries, options = {}) {
     return { root: g.root, depth: g.depth, main, others, htmlOnly: g.list.every((c) => c.engine === 'html5') };
   });
   groups.sort((a, b) => a.depth - b.depth || a.main.tier - b.main.tier || a.root.localeCompare(b.root));
+  // MV／MZ 每一組都標：有沒有 www、有沒有電腦版專屬模組（「好幾款遊戲」時點開的那款也要看得到）
+  const owned = filesByGroup(groups, files);
+  for (const g of groups) {
+    const fl = extraFlags(g, owned.get(g) || []);
+    g.flags = fl;
+    if (fl.www !== undefined) { g.www = fl.www; g.native = fl.nativeModules; }
+  }
 
   const warnings = [];
   const archives = files.filter((f) => ARCHIVE_RE.test(f.bl));
@@ -244,7 +251,13 @@ export async function detect(entries, options = {}) {
       return { ...base, status: 'unextracted', groups: [], examples: archives.slice(0, 3).map((f) => f.rel) };
     }
     const status = exeCount === 1 && files.length <= 10 ? 'singleExe' : 'unknown';
-    return { ...base, status, groups: [], topExts: topExtensions(files) };
+    const out = { ...base, status, groups: [], topExts: topExtensions(files) };
+    if (status === 'singleExe') {
+      const exe = files.find((f) => f.ext === 'exe');
+      const size = Number(exe.src.size) || 0; // 只讀這一個 exe 的大小
+      out.exe = { rel: exe.rel, mb: Math.round(size / 1048576) };
+    }
+    return out;
   }
 
   const minDepth = pool[0].depth;
@@ -253,8 +266,9 @@ export async function detect(entries, options = {}) {
     return { ...base, status: 'multiple', groups: top, extraGroups: groups.filter((g) => !top.includes(g)) };
   }
   const mainGroup = top[0];
-  const flags = extraFlags(mainGroup, files);
+  const flags = mainGroup.flags;
   if (flags.encrypted) warnings.push({ type: 'encrypted' });
+  if (flags.nativeModules && flags.nativeModules.length) warnings.push({ type: 'nativeModules', examples: flags.nativeModules });
   if (archives.length) warnings.push({ type: 'archivesInside', count: archives.length });
   return { ...base, status: 'ok', groups: [mainGroup], extraGroups: groups.filter((g) => g !== mainGroup) };
 }
@@ -280,13 +294,35 @@ function confidenceOf(h) {
   }
 }
 
-function extraFlags(group, files) {
+// MV／MZ 才看：加密素材、電腦版專屬的原生模組（JoiPlay 官方說會影響相容性）、有沒有 www
+const NATIVE_RE = /^greenworks/;
+// 每個檔只往上找一次，歸給最近的那款遊戲（附帶的子遊戲、工具自己算；太深沒檢查的檔不算）
+function filesByGroup(groups, files) {
+  const byRoot = new Map(groups.map((g) => [lower(g.root), g]));
+  const owned = new Map();
+  for (const f of files) {
+    if (f.deep) continue;
+    for (let d = f.dl; ; d = parent(d)) {
+      const g = byRoot.get(d);
+      if (g) { if (!owned.has(g)) owned.set(g, []); owned.get(g).push(f); break; }
+      if (d === '') break;
+    }
+  }
+  return owned;
+}
+
+function extraFlags(group, mine) {
   const engines = [group.main.engine, ...group.others.map((o) => o.engine)];
   if (!engines.includes('mv') && !engines.includes('mz')) return {};
-  const rootL = lower(group.root);
-  const inRoot = (f) => rootL === '' || lower(f.rel).startsWith(rootL + '/');
-  const encrypted = files.some((f) => inRoot(f) && /^(rpgmvp|rpgmvo|rpgmvm|png_|ogg_|m4a_)$/.test(f.ext));
-  return { encrypted };
+  const encrypted = mine.some((f) => /^(rpgmvp|rpgmvo|rpgmvm|png_|ogg_|m4a_)$/.test(f.ext));
+  // .node 是 Node.js 的原生模組（只能在電腦上跑）；greenworks 是接 Steam 的 Node.js 模組
+  const native = mine.filter((f) => f.ext === 'node' || (NATIVE_RE.test(f.bl) && ['js', 'node', 'dll'].includes(f.ext)));
+  const core = group.main.evidence.find((p) => /(^|\/)(rpg_core|rmmz_core)\.js$/i.test(p)) || '';
+  return {
+    encrypted,
+    nativeModules: native.slice(0, 3).map((f) => f.rel),
+    www: /(^|\/)www\/js\//i.test(core),
+  };
 }
 
 function topExtensions(files) {

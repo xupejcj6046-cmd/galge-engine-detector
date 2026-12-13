@@ -1,7 +1,7 @@
-// 引擎對照表資料（資料日期 2026-12-12）。只放資料，判斷邏輯在 detect.js。
+// 引擎對照表資料（資料日期 2026-12-13）。只放資料，判斷邏輯在 detect.js。
 // confidence 上限：phase1 的引擎可以到「確定」，其他引擎最多「疑似」（規格書「分兩階段做」）。
 
-export const DATA_DATE = '2026-12-12';
+export const DATA_DATE = '2026-12-13';
 
 export const LINKS = {
   joiplay: { name: 'JoiPlay（作者 Patreon）', url: 'https://www.patreon.com/joiplay' },
@@ -28,13 +28,36 @@ const WINLATOR_STEPS = [
   '在 Winlator 裡找到遊戲的 .exe 執行；卡頓或爆音時照下面的「Winlator 建議設定」逐項調整。',
 ];
 
+// source：官方 README＝github.com/brunodev85/winlator 的 Useful Tips（2026-12-13 核對）；
+// 經驗談＝README 沒寫、找不到官方出處的常見做法。
 export const WINLATOR_TIPS = [
+  { text: '每款遊戲用 Winlator 主畫面的捷徑（Shortcut）開，捷徑裡可以單獨設定這款遊戲，不影響其他遊戲。', source: '官方 README' },
   { text: '音效爆音：在容器設定把 ALSA／PulseAudio 的 average latency 調高（官方舉例：舊遊戲調到 90ms 就好了）。', source: '官方 README' },
   { text: '不穩定或閃退：Container Settings → Advanced 換 Box64 preset，先試 Stability。', source: '官方 README' },
   { text: 'Unity 遊戲：Box64 preset 用 Stability，或在捷徑設定加執行參數 -force-gfx-direct。', source: '官方 README' },
-  { text: 'Snapdragon 平板：圖形驅動選 Turnip。', source: '常見說法' },
-  { text: '日文遊戲：容器語系設成日文（LC_ALL=ja_JP.UTF-8）並裝日文字型，避免亂碼或打不開。', source: '常見說法' },
-  { text: '舊遊戲畫面不對：圖形改用 WineD3D 試試。', source: '常見說法' },
+  { text: '低解析度的遊戲畫面不對：在捷徑設定打開 Force Fullscreen。', source: '官方 README' },
+  { text: '舊遊戲打不開：在 Container Settings → Environment Variables 加 MESA_EXTENSION_MAX_YEAR=2003。', source: '官方 README' },
+  { text: 'Snapdragon 平板：圖形驅動選 Turnip。', source: '經驗談' },
+  { text: '日文遊戲：容器語系設成日文（LC_ALL=ja_JP.UTF-8）並裝日文字型，避免亂碼或打不開。', source: '經驗談' },
+];
+
+// RPG Maker MV／MZ 在 JoiPlay 跑不動時的排查順序（2026-12-13 核對）。
+// 官方 Patreon＝patreon.com/joiplay 的介紹和更新文章標題；查不到出處的不寫。
+export const JOIPLAY_TROUBLE = [
+  { text: '先把 JoiPlay 更新到作者 Patreon 上的最新版，只用 Patreon 的版本。舊版有過 MV／MZ 整批開不了的問題（1.20.580 修好）。', source: '官方 Patreon' },
+  { text: '確認選到的是「已經解開的遊戲資料夾」：要看得到 js 資料夾和 index.html（MV 通常在 www 裡面）。如果只有一個大 exe、沒有這些資料夾，就是整包打成單一 exe 的遊戲，JoiPlay 讀不到，改用 Winlator 直接開。', source: '小幫手判斷' },
+  { text: '遊戲用到原生函式庫、Windows API、Node.js 模組時，JoiPlay 可能跑不動。', source: '官方 Patreon' },
+  { text: '接 Steam 的 greenworks 就是一種 Node.js 模組。', source: 'greenworks 官方 GitHub' },
+  { text: '小幫手從檔名看得出來的（.node 原生模組、greenworks），會用黃色框提示；遇到這種就改用 Winlator。', source: '小幫手判斷' },
+  { text: '還是不行就回報作者或問人，附上：JoiPlay 版本、遊戲資料夾裡有沒有 www 資料夾、錯誤訊息的截圖。', source: '回報用' },
+];
+
+// 用 Enigma Virtual Box 之類把整個遊戲包成一個 exe 的情況
+export const SINGLE_EXE_TIPS = [
+  { text: 'Enigma Virtual Box 這類工具會把遊戲用到的檔案全部包進一個 exe。', source: 'Enigma Virtual Box 官方' },
+  { text: '所以從外面看不到 www、js 這些資料夾，JoiPlay 也就找不到遊戲。', source: '小幫手判斷' },
+  { text: 'Windows 的 exe 可以直接用 Winlator 開，不用解包。', source: '小幫手判斷' },
+  { text: '想用 JoiPlay 就要先解包，但沒有官方的解包工具，網路上的工具小幫手不放連結；可以先問作者有沒有沒打包的版本。', source: '小幫手判斷' },
 ];
 
 const winlatorTool = {

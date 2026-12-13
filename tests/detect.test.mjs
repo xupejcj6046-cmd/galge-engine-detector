@@ -197,3 +197,71 @@ test("上層資料夾剛好叫 Game：Ren'Py 的位置不會算錯", async () =>
   assert.equal(main(r).engine, 'renpy');
   assert.equal(main(r).confidence, 'sure');
 });
+
+test('MV 用到 greenworks／.node：提示電腦版專屬模組，並記下有 www', async () => {
+  const r = await detect(E('Game.exe', 'www/js/rpg_core.js', 'www/index.html', 'lib/greenworks-win64.node', 'greenworks.js', 'www/js/plugins/Greenworks.js'));
+  assert.equal(main(r).engine, 'mv');
+  const w = r.warnings.find((x) => x.type === 'nativeModules');
+  assert.ok(w, '要有提示');
+  assert.ok(w.examples.includes('lib/greenworks-win64.node'));
+  assert.ok(w.examples.length <= 3);
+  assert.equal(r.groups[0].www, true);
+});
+
+test('MZ 沒有原生模組：不提示，www 記為沒有', async () => {
+  const r = await detect(E('Game.exe', 'js/rmmz_core.js', 'index.html', 'js/plugins/SteamLikeName.js'));
+  assert.equal(main(r).engine, 'mz');
+  assert.ok(!r.warnings.some((x) => x.type === 'nativeModules'));
+  assert.equal(r.groups[0].www, false);
+});
+
+test('別的資料夾裡的 .node 不算在這款遊戲頭上；非 MV／MZ 也不提示', async () => {
+  const r = await detect(E('Game/www/js/rpg_core.js', 'Game/Game.exe', 'Tools/helper.node'));
+  assert.equal(r.groups[0].root, 'Game');
+  assert.ok(!r.warnings.some((x) => x.type === 'nativeModules'));
+  const wolf = await detect(E('Game.exe', 'Data.wolf', 'x.node'));
+  assert.ok(!wolf.warnings.some((x) => x.type === 'nativeModules'));
+  assert.equal(wolf.groups[0].www, undefined);
+});
+
+test('單一 exe：只讀那一個 exe 的大小，換算成 MB', async () => {
+  const touched = [];
+  const mk = (p, size) => ({ path: 'G/' + p, get size() { touched.push(p); return size; } });
+  const r = await detect([mk('Game.exe', 300 * 1048576), mk('readme.txt', 5)]);
+  assert.equal(r.status, 'singleExe');
+  assert.deepEqual(r.exe, { rel: 'Game.exe', mb: 300 });
+  assert.deepEqual(touched, ['Game.exe']);
+});
+
+test('附帶的子遊戲、太深的檔：不算在主遊戲的原生模組裡；好幾款時每款都有自己的標記', async () => {
+  const r = await detect(E('www/js/rpg_core.js', 'Game.exe', 'Tools/Launcher/resources/app.asar', 'Tools/Launcher/x.node',
+    'a/b/c/d/e/f/g/h/deep.node'));
+  assert.equal(main(r).engine, 'mv');
+  assert.ok(!r.warnings.some((x) => x.type === 'nativeModules'));
+  const m = await detect(E('A/www/js/rpg_core.js', 'A/lib/greenworks-win64.node', 'B/RPG_RT.ldb', 'B/RPG_RT.lmt'));
+  assert.equal(m.status, 'multiple');
+  const a = m.groups.find((g) => g.root === 'A');
+  assert.deepEqual(a.native, ['A/lib/greenworks-win64.node']);
+  assert.equal(a.www, true);
+  assert.equal(m.groups.find((g) => g.root === 'B').www, undefined);
+});
+
+test('原生模組：副檔名大小寫不同也認得', async () => {
+  const r = await detect(E('www/js/rpg_core.js', 'LIB/GreenWorks-Win64.NODE'));
+  assert.deepEqual(r.warnings.find((x) => x.type === 'nativeModules').examples, ['LIB/GreenWorks-Win64.NODE']);
+});
+
+test('效能：200 款 MV 共 3 萬個檔，原生模組標記也在 1 秒內算完', async () => {
+  const list = [];
+  for (let g = 0; g < 200; g++) {
+    list.push(`G${g}/www/js/rpg_core.js`, `G${g}/lib/greenworks-win64.node`);
+    for (let i = 0; i < 148; i++) list.push(`G${g}/www/img/pictures/p${i}.png`);
+  }
+  const t0 = performance.now();
+  const r = await detect(E(...list));
+  const ms = performance.now() - t0;
+  assert.equal(r.status, 'multiple');
+  assert.equal(r.groups.length, 200);
+  assert.ok(r.groups.every((g) => g.native.length === 1 && g.www === true));
+  assert.ok(ms < 1000, `花了 ${Math.round(ms)} 毫秒`);
+});
