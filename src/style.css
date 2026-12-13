@@ -42,6 +42,7 @@ h3 { font-size: 16px; font-weight: 700; margin: 18px 0 6px; }
 .hint strong { color: var(--ink); font-weight: 700; }
 .unsupported { margin: 10px 0 0; padding: 8px 10px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 3px; }
 .status { margin: 16px 0 0; color: var(--sub); font-size: 14px; min-height: 1em; }
+#result { scroll-margin-top: 12px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 16px; margin-top: 12px; }
 .tag {
   display: inline-block;

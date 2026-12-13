@@ -242,6 +242,100 @@ test('截圖：電腦和平板寬度', async ({ page }) => {
   await page.screenshot({ path: join(here, '..', '實測', '截圖', 'e2e-平板-分卷不齊.png'), fullPage: true });
 });
 
+// 記下 scrollIntoView 被叫了幾次、用什麼方式捲
+async function spyScroll(page) {
+  await page.evaluate(() => {
+    const orig = Element.prototype.scrollIntoView;
+    window.__scrolls = [];
+    Element.prototype.scrollIntoView = function (opt) { window.__scrolls.push(opt && opt.behavior); return orig.call(this, opt); };
+  });
+}
+const resultTop = (page) => page.evaluate(() => Math.round(document.getElementById('result').getBoundingClientRect().top));
+// 結果開頭捲到畫面頂端附近；結果太短時頁面捲到底也算
+const revealed = (page) => page.evaluate(() => {
+  const top = document.getElementById('result').getBoundingClientRect().top;
+  const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+  const ok = window.scrollY > 0 && top > -30 && (top < 30 || atBottom);
+  return { ok, top: Math.round(top), y: Math.round(window.scrollY), h: window.innerHeight, sh: document.documentElement.scrollHeight, r: document.body.dataset.result };
+});
+
+test('手機寬度：選完自動捲到結果（資料夾、壓縮檔、錯誤卡都會）', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  // 平滑捲動在無頭瀏覽器高負載時會卡住（只捲 2px），這裡改直接跳；平滑或直接跳由下一個測試檢查
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const { requests, errors } = await open(page, MODES['網址開（http）']);
+  expect(await resultTop(page)).toBeGreaterThan(700 * 0.6);
+  await pick(page, 'FakeMV');
+  await expect.poll(() => resultTop(page)).toBeLessThan(30);
+  expect(await resultTop(page)).toBeGreaterThan(-30);
+  for (const names of [['mv.zip'], ['mv-mhe.7z']]) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await pickArchive(page, ...names);
+    await expect.poll(async () => JSON.stringify(await revealed(page))).toContain('"ok":true');
+  }
+  await expect(page.locator('#result h2')).toHaveText('請先解壓縮');
+  expect(requests).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('prefers-reduced-motion：直接跳到結果，不用平滑捲動', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await open(page, MODES['網址開（http）']);
+  await spyScroll(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await pick(page, 'FakeMV');
+  expect(await page.evaluate(() => window.__scrolls)).toEqual(['auto']);
+  expect(await resultTop(page)).toBeLessThan(30);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await pickArchive(page, 'mv.zip');
+  expect(await page.evaluate(() => window.__scrolls)).toEqual(['auto', 'smooth']);
+});
+
+test('桌面寬度：結果本來就在畫面上半部，不捲動、畫面不跳', async ({ page }) => {
+  for (const [width, height] of [[1280, 900], [1920, 1080]]) {
+    await page.setViewportSize({ width, height });
+    await open(page, MODES['網址開（http）']);
+    await spyScroll(page);
+    await pick(page, 'FakeMV');
+    await pickArchive(page, 'mv-mhe.7z');
+    expect(await page.evaluate(() => window.__scrolls)).toEqual([]);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  }
+});
+
+const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36';
+const TABLET_DESKTOP_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+test('Android：壓縮檔選檔欄寫 accept（不問相機錄音）；資料夾和桌面版不寫', async ({ browser, page }) => {
+  await open(page, MODES['網址開（http）']);
+  expect(await page.locator('#pickArchive').getAttribute('accept')).toBeNull();
+  expect(await page.locator('#pick').getAttribute('accept')).toBeNull();
+  for (const opts of [{ userAgent: ANDROID_UA }, { userAgent: TABLET_DESKTOP_UA, hasTouch: true }]) {
+    const ctx = await browser.newContext(opts);
+    const p = await ctx.newPage();
+    const { requests, errors } = await open(p, MODES['網址開（http）']);
+    const accept = await p.locator('#pickArchive').getAttribute('accept');
+    expect(accept).toBe('.zip,.rar,.7z,application/octet-stream');
+    // 不能有 image／video／audio，否則 Android Chrome 又會問相機、錄音
+    expect(accept).not.toMatch(/image|video|audio/);
+    expect(await p.locator('#pick').getAttribute('accept')).toBeNull();
+    await pickArchive(p, 'mvvol.7z.003', 'mvvol.7z.001', 'mvvol.7z.002');
+    await expect(p.locator('#result')).toContainText('RPG Maker MV');
+    expect(requests).toEqual([]);
+    expect(errors).toEqual([]);
+    await ctx.close();
+  }
+  // 不寫的情況：主要指標是滑鼠或觸控板的 Linux 桌機（就算有觸控螢幕，例如 Steam Deck 桌面模式，判斷也只看主要指標）、Firefox Android
+  const FIREFOX_ANDROID_UA = 'Mozilla/5.0 (Android 15; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0';
+  for (const opts of [{ userAgent: TABLET_DESKTOP_UA }, { userAgent: FIREFOX_ANDROID_UA, hasTouch: true }]) {
+    const ctx = await browser.newContext(opts);
+    const p = await ctx.newPage();
+    await p.goto(MODES['網址開（http）']);
+    expect(await p.locator('#pickArchive').getAttribute('accept')).toBeNull();
+    await ctx.close();
+  }
+});
+
 test('對照組：拿掉安全規則時，收件伺服器真的收得到（證明上面的測試有效）', async ({ page }) => {
   const hits = [];
   const sink = createServer((req, res) => { hits.push(req.url); res.setHeader('Access-Control-Allow-Origin', '*'); res.end('ok'); });

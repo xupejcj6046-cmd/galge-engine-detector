@@ -185,6 +185,35 @@ function render(result) {
   }
 }
 
+// ---- 選完捲到結果、Android 選檔不問相機錄音 ----
+// 手機上結果在按鈕下面一大段說明之後，不捲過去看起來像沒反應。
+// 結果開頭已經在畫面上半部（例如桌面寬螢幕）就不動，避免畫面亂跳。
+function revealResult() {
+  const out = $('result');
+  if (!out.firstElementChild || typeof out.scrollIntoView !== 'function') return;
+  const top = out.getBoundingClientRect().top;
+  if (top >= 0 && top <= window.innerHeight * 0.6) return;
+  const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  out.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+}
+
+// Android 的 Chrome：<input type=file> 沒寫 accept 會當成「什麼都收」，
+// 選檔前先問相機和錄音權限（好讓選單裡能直接拍照、錄音）。
+// 寫成非影音的類型就不會問；其中 application/octet-stream 讓系統選檔器不篩檔，
+// .7z.002、.z01、.r00 這類分卷照樣選得到。
+// 桌面版不加：桌面會把 accept 變成檔案類型篩選，分卷檔預設會被藏起來。
+// Firefox 不加：上面的行為是 Chromium 核心（Chrome、Edge、Samsung 網際網路）的，Firefox 可能真的照類型篩檔。
+export const ARCHIVE_ACCEPT_ANDROID = '.zip,.rar,.7z,application/octet-stream';
+export function needsArchiveAccept(nav, coarsePointer) {
+  const ua = (nav && nav.userAgent) || '';
+  if (/Firefox\//.test(ua)) return false;
+  if (/Android/i.test(ua)) return true;
+  if (nav && nav.userAgentData && nav.userAgentData.platform === 'Android') return true;
+  // 平板預設「電腦版網站」：UA 寫成 Linux 桌機，但主要用手指點。
+  // 看主要指標而不是有沒有觸控，Steam Deck 桌面模式、觸控筆電這類有觸控板或滑鼠的桌機才不會被算進來
+  return /Linux/.test(ua) && !/CrOS/.test(ua) && !!coarsePointer;
+}
+
 // ---- 壓縮檔 ----
 const ARCHIVE_REASON = {
   notArchive: '這不是小幫手讀得懂的壓縮檔。請選 .zip、.rar、.7z（分卷是 .part1.rar、.r00、.7z.001、.z01 這類檔名）。',
@@ -229,6 +258,7 @@ async function onPickArchive(ev) {
       $('result').replaceChildren(archiveErrorCard(res));
       status.textContent = '讀不到壓縮檔的目錄。';
       document.body.dataset.result = 'archive-' + res.reason;
+      revealResult();
       return;
     }
     const top = res.name;
@@ -249,6 +279,7 @@ async function onPickArchive(ev) {
     const ms = Math.round(performance.now() - t0);
     status.textContent = `讀了壓縮檔的目錄：${res.entries.length.toLocaleString()} 個檔案（${ms} 毫秒）。`;
     document.body.dataset.result = result.status;
+    revealResult();
   } catch (err) {
     if (seq !== pickSeq) return;
     status.textContent = '讀壓縮檔時出錯：' + (err && err.message ? err.message : String(err));
@@ -286,6 +317,7 @@ async function onPick(ev) {
     const ms = Math.round(performance.now() - t0);
     status.textContent = `檢查了 ${files.length.toLocaleString()} 個檔案（${ms} 毫秒）。`;
     document.body.dataset.result = result.status;
+    revealResult();
   } catch (err) {
     if (seq !== pickSeq) return;
     status.textContent = '檢查時出錯：' + (err && err.message ? err.message : String(err));
@@ -299,7 +331,10 @@ function init() {
   const input = $('pick');
   if (!('webkitdirectory' in input)) $('unsupported').hidden = false;
   input.addEventListener('change', onPick);
-  $('pickArchive').addEventListener('change', onPickArchive);
+  const archive = $('pickArchive');
+  const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  if (needsArchiveAccept(navigator, coarse)) archive.setAttribute('accept', ARCHIVE_ACCEPT_ANDROID);
+  archive.addEventListener('change', onPickArchive);
 }
 
 init();
