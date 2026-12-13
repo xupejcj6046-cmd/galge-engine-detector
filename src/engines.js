@@ -123,7 +123,8 @@ export const ENGINES = {
   godot: { name: 'Godot', tier: 42, android: joiplayTool('Godot 外掛'), alt: winlatorTool,
     note: 'JoiPlay 只支援用 GDScript 寫的 Godot 遊戲。' },
   flash: { name: 'Flash', tier: 43, android: joiplayTool('Ruffle 外掛'), alt: winlatorTool },
-  unity: { name: 'Unity', tier: 60, android: winlatorTool, note: '先找作者有沒有出 Android 版；Winlator 跑 Unity 很吃硬體。' },
+  // verified：第二階段的引擎裡，已經用真實遊戲比對過、可以給到「確定／很可能」的（2026-12-13 RJ 作品實測）
+  unity: { name: 'Unity', tier: 60, verified: true, android: winlatorTool, note: '先找作者有沒有出 Android 版；Winlator 跑 Unity 很吃硬體。' },
   unreal: { name: 'Unreal Engine', tier: 61, android: winlatorTool, note: '先找作者有沒有出 Android 版；Winlator 跑 Unreal 很吃硬體。' },
   electron: { name: 'Electron 網頁遊戲', tier: 70, android: joiplayTool(null), alt: winlatorTool,
     note: '裡面其實是網頁遊戲，可以試 JoiPlay 的 HTML 模式（選 resources/app 裡的 index.html）。' },

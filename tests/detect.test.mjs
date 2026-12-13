@@ -102,7 +102,7 @@ test('Unity：存檔資料夾叫 save_data 不會誤判', async () => {
   assert.equal(main(r).engine, 'wolf');
   const u = await detect(E('MyGame_Data/globalgamemanagers', 'MyGame_Data/sharedassets0.assets', 'UnityPlayer.dll', 'MyGame.exe'));
   assert.equal(main(u).engine, 'unity');
-  assert.equal(main(u).confidence, 'maybe');
+  assert.equal(main(u).confidence, 'sure'); // 標準結構（12/13 起 Unity 可以給到確定）
 });
 
 test('還沒解壓：只有分卷壓縮檔', async () => {
@@ -456,4 +456,65 @@ test('交叉組合：9 種引擎 × 附帶 12 種工具／小遊戲，加上外�
   }
   assert.equal(n, 126);
   assert.deepEqual(bad, []);
+});
+
+// ---- Unity：標準結構給到確定，分 Mono／IL2CPP ----
+test('Unity 標準結構（UnityPlayer.dll＋同名 exe＋<名稱>_Data）：確定，exe 列進判斷依據', async () => {
+  const r = await detect(E('SampleQuest/SampleQuest.exe', 'SampleQuest/UnityPlayer.dll', 'SampleQuest/SampleQuest_Data/data.unity3d',
+    'SampleQuest/SampleQuest_Data/Managed/Assembly-CSharp.dll', 'SampleQuest/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll'));
+  assert.equal(main(r).engine, 'unity');
+  assert.equal(main(r).confidence, 'sure');
+  assert.equal(main(r).backend, 'mono');
+  assert.equal(main(r).evidence[0], 'SampleQuest/SampleQuest.exe');
+  assert.ok(main(r).evidence.includes('SampleQuest/UnityPlayer.dll'));
+});
+
+test('Unity IL2CPP：有 GameAssembly.dll 或 il2cpp_data 就標 IL2CPP', async () => {
+  const a = await detect(E('Game.exe', 'UnityPlayer.dll', 'GameAssembly.dll', 'Game_Data/globalgamemanagers', 'Game_Data/il2cpp_data/Metadata/global-metadata.dat'));
+  assert.equal(main(a).confidence, 'sure');
+  assert.equal(main(a).backend, 'il2cpp');
+  const b = await detect(E('Game.exe', 'UnityPlayer.dll', 'Game_Data/globalgamemanagers', 'Game_Data/il2cpp_data/Metadata/global-metadata.dat'));
+  assert.equal(main(b).backend, 'il2cpp');
+});
+
+test('Unity 只有部分結構：exe 改過名是很可能；舊版沒有 UnityPlayer.dll 也是很可能；零散的只算疑似', async () => {
+  const renamed = await detect(E('Launcher.exe', 'UnityPlayer.dll', 'Game_Data/globalgamemanagers'));
+  assert.equal(main(renamed).confidence, 'likely');
+  assert.equal(main(renamed).backend, undefined);
+  const old = await detect(E('Game.exe', 'Game_Data/mainData', 'Game_Data/sharedassets0.assets', 'Game_Data/Managed/Assembly-CSharp.dll'));
+  assert.equal(main(old).engine, 'unity');
+  assert.equal(main(old).confidence, 'likely');
+  assert.equal(main(old).backend, 'mono');
+  const dllOnly = await detect(E('Tool.exe', 'UnityPlayer.dll'));
+  assert.equal(main(dllOnly).confidence, 'maybe');
+  const dataOnly = await detect(E('stuff/Game_Data/resources.assets'));
+  assert.equal(main(dataOnly).confidence, 'maybe');
+});
+
+test('Unity 包好幾層（像實測的下載包）：確定，位置在 Game 那層', async () => {
+  const root = 'RJ000005/Game_v1/Game';
+  const r = await detect(E(`${root}/SampleQuest.exe`, `${root}/UnityPlayer.dll`, `${root}/SampleQuest_Data/data.unity3d`,
+    `${root}/SampleQuest_Data/Managed/Assembly-CSharp.dll`, `${root}/SampleQuest_Data/StreamingAssets/${nest(10)}/a.bundle`, 'RJ000005/readme.txt'));
+  assert.equal(r.status, 'ok');
+  assert.equal(r.groups[0].root, root);
+  assert.equal(main(r).confidence, 'sure');
+  assert.equal(main(r).backend, 'mono');
+});
+
+test('效能：100 款 Unity 遊戲共 3 萬個檔，分 Mono／IL2CPP 也在 1 秒內', async () => {
+  const list = [];
+  for (let g = 0; g < 100; g++) {
+    const r = `G${g}`;
+    list.push(`${r}/G${g}.exe`, `${r}/UnityPlayer.dll`, `${r}/G${g}_Data/globalgamemanagers`);
+    if (g % 2) list.push(`${r}/GameAssembly.dll`); else list.push(`${r}/G${g}_Data/Managed/Assembly-CSharp.dll`, `${r}/MonoBleedingEdge/x.dll`);
+    for (let i = 0; i < 295; i++) list.push(`${r}/G${g}_Data/StreamingAssets/b${i % 10}/f${i}.bundle`);
+  }
+  const t0 = performance.now();
+  const r = await detect(E(...list));
+  const ms = performance.now() - t0;
+  assert.equal(r.status, 'multiple');
+  assert.ok(r.groups.every((x) => x.main.confidence === 'sure'));
+  assert.equal(r.groups.filter((x) => x.main.backend === 'il2cpp').length, 50);
+  assert.equal(r.groups.filter((x) => x.main.backend === 'mono').length, 50);
+  assert.ok(ms < 1000, `花了 ${ms} 毫秒`);
 });

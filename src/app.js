@@ -83,8 +83,17 @@ function groupCard(group, rootName) {
     el('p', null, '判斷依據：'),
     el('ul', null, c.evidence.map((p) => el('li', null, pathText(p)))),
   );
+  if (c.backend) {
+    card.append(el('p', null, 'Unity 編譯方式：', c.backend === 'il2cpp'
+      ? 'IL2CPP（有 GameAssembly.dll）'
+      : 'Mono（有 Managed 或 MonoBleedingEdge 資料夾）'));
+  }
   if (c.confidence === 'maybe') {
     card.append(el('p', { class: 'note' }, '這種引擎目前只靠少數檔名判斷，可能看錯；照下面建議試不行的話，用 Winlator 最保險。'));
+  } else if (c.engine === 'unity') {
+    card.append(el('p', { class: 'note' }, c.confidence === 'sure'
+      ? 'UnityPlayer.dll、exe 和同名的 _Data 資料夾都對得上，是 Unity 打包的標準結構。'
+      : 'Unity 的主要檔案對得上，但不是完整的標準結構（例如 exe 改過名，或是 2017 年以前的舊版 Unity）。'));
   }
   // NW.js／Electron／HTML5 是外殼，MV、Tyrano 本來就裝在裡面，不列出來免得混淆
   const others = group.others.filter((o) => !SHELLS.includes(o.engine));

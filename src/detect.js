@@ -121,6 +121,15 @@ export async function detect(entries, options = {}) {
     if (f && h.evidence.length < 3 && !h.evidence.includes(f.rel)) h.evidence.push(f.rel);
   };
   const iniByRoot = new Map(); // lower(root) -> file
+  // Unity：每款遊戲的 <名稱>_Data 資料夾名字（小寫），之後拿來對同名的 exe
+  const unityDataDirs = new Map(); // lower(root) -> Set(lower(<名稱>_data))
+  const unityDataDir = (root, dataDl) => {
+    const k = lower(root);
+    if (!unityDataDirs.has(k)) unityDataDirs.set(k, new Set());
+    unityDataDirs.get(k).add(baseOf(dataDl));
+  };
+  const unityIl2cpp = new Set(); // lower(root)：有 <名稱>_Data/il2cpp_data/
+  const unityMono = new Set(); // lower(root)：有 MonoBleedingEdge/
 
   for (const f of files) {
     if (atLeastDepth(f.dir, LIMITS.maxDepth)) { skippedDeep++; f.deep = true; continue; }
@@ -197,6 +206,18 @@ export async function detect(entries, options = {}) {
     if (bl === 'unityplayer.dll') hit('unity', dir, 'dll', f);
     if (/_data$/.test(dl) && (bl === 'globalgamemanagers' || bl === 'data.unity3d' || ext === 'assets')) {
       hit('unity', parent(dir), 'dataDir', f);
+      unityDataDir(parent(dir), dl);
+    }
+    {
+      const i2 = /^(?:(.*)\/)?[^/]*_data\/il2cpp_data(?:\/|$)/.exec(dl);
+      if (i2) unityIl2cpp.add(i2[1] || '');
+      const mb = /^(?:(.*)\/)?monobleedingedge(?:\/|$)/.exec(dl);
+      if (mb) unityMono.add(mb[1] || '');
+    }
+    // Mono 版：<名稱>_Data/Managed/ 裡的 dll（Assembly-CSharp.dll、UnityEngine.dll…）
+    if (ext === 'dll' && /_data\/managed$/.test(dl)) {
+      hit('unity', parent(parent(dir)), 'managed', f);
+      unityDataDir(parent(parent(dir)), parent(dl));
     }
     if (ext === 'pak' && endsWithDir(dl, 'content/paks')) hit('unreal', parent(parent(parent(dir))), 'pak', f);
     if (bl === 'app.asar' && endsWithDir(dl, 'resources')) hit('electron', parent(dir), 'asar', f);
@@ -231,6 +252,25 @@ export async function detect(entries, options = {}) {
     }
   }
 
+  // Unity：UnityPlayer.dll＋和 exe 同名的 <名稱>_Data/ 是 Unity 打包的標準結構；
+  // 再看編譯方式：有 GameAssembly.dll（或 il2cpp_data）是 IL2CPP，有 Managed/ 或 MonoBleedingEdge/ 是 Mono
+  for (const h of hits.values()) {
+    if (h.engine !== 'unity') continue;
+    const rk = lower(h.root);
+    const here = dirFiles.get(rk) || [];
+    for (const dn of unityDataDirs.get(rk) || []) {
+      const exe = here.find((x) => x.bl === dn.slice(0, -5) + '.exe');
+      if (exe) {
+        h.flags.add('exeMatch');
+        if (!h.evidence.includes(exe.rel)) h.evidence.unshift(exe.rel);
+        h.evidence.length = Math.min(h.evidence.length, 3);
+        break;
+      }
+    }
+    if (here.some((x) => x.bl === 'gameassembly.dll') || unityIl2cpp.has(rk)) h.backend = 'il2cpp';
+    else if (h.flags.has('managed') || unityMono.has(rk)) h.backend = 'mono';
+  }
+
   // 每個線索算把握程度；不夠的丟掉
   const candidates = [];
   for (const h of hits.values()) {
@@ -240,8 +280,9 @@ export async function detect(entries, options = {}) {
     candidates.push({
       engine: h.engine,
       root: h.root,
-      confidence: meta && meta.phase1 ? conf : 'maybe',
+      confidence: meta && (meta.phase1 || meta.verified) ? conf : 'maybe',
       evidence: h.evidence,
+      ...(h.backend ? { backend: h.backend } : {}),
       tier: meta ? meta.tier : 99,
     });
   }
@@ -288,7 +329,7 @@ export async function detect(entries, options = {}) {
   const real = groups.filter((g) => !g.htmlOnly);
   const strong = real.filter((g) => {
     const meta = ENGINES[g.main.engine];
-    return (meta && meta.phase1 && g.main.confidence !== 'maybe') || hasExeIn(lower(g.root));
+    return (meta && (meta.phase1 || meta.verified) && g.main.confidence !== 'maybe') || hasExeIn(lower(g.root));
   });
   const pool = strong.length ? strong : real.length ? real : groups;
   if (deepWarn) deepWarn.affects = strong.length === 0;
@@ -339,6 +380,13 @@ function confidenceOf(h) {
       if (f.has('arc') && (f.has('nscript') || f.has('txt0'))) return 'sure';
       return 'likely';
     case 'ags': return f.has('dat') ? 'sure' : 'likely';
+    case 'unity': {
+      const data = f.has('dataDir') || f.has('managed');
+      if (f.has('dll') && data && f.has('exeMatch')) return 'sure';
+      // 舊版 Unity（2017 以前）沒有 UnityPlayer.dll：同名 exe＋<名稱>_Data 也算很可能
+      if (data && (f.has('dll') || f.has('exeMatch'))) return 'likely';
+      return 'maybe';
+    }
     default: return 'maybe';
   }
 }

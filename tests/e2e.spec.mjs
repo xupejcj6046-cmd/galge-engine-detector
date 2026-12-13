@@ -256,6 +256,13 @@ for (const [mode, url] of Object.entries(MODES)) {
           await expect(result.locator('.card h2').first(), `${name} ${how}`).toContainText(engine);
           await expect(result.locator('.card').first()).toContainText(root);
           if (extra) await expect(result).toContainText('其他資料夾裡也找到');
+          if (name === 'DeepUnity') {
+            const first = result.locator('.card').first();
+            await expect(first.locator('.tag')).toHaveText('確定');
+            await expect(first).toContainText('Unity 編譯方式：Mono');
+            await expect(first).toContainText('標準結構');
+            await expect(first).not.toContainText('可能看錯');
+          }
           await expect(result).not.toContainText('好幾款遊戲');
         }
       }

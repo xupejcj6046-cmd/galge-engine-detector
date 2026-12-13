@@ -17,7 +17,7 @@ export const DEEP_SETS = {
   'DeepElectronMV': ['RJ000001/RJ000001/ver1.02/Game/Game.exe', 'RJ000001/RJ000001/ver1.02/Game/resources/app/package.json',
     'RJ000001/RJ000001/ver1.02/Game/resources/app/www/js/rpg_core.js', `RJ000001/RJ000001/ver1.02/Game/resources/app/www/img/${nest(10)}/a.png`,
     'RJ000001/RJ000001/特典/omake.swf'],
-  'DeepUnity': ['RJ000002/RJ000002/Game/Game.exe', 'RJ000002/RJ000002/Game/UnityPlayer.dll', 'RJ000002/RJ000002/Game/Game_Data/globalgamemanagers',
+  'DeepUnity': ['RJ000002/RJ000002/Game/Game.exe', 'RJ000002/RJ000002/Game/UnityPlayer.dll', 'RJ000002/RJ000002/Game/Game_Data/globalgamemanagers', 'RJ000002/RJ000002/Game/Game_Data/Managed/Assembly-CSharp.dll',
     'RJ000002/RJ000002/Game/Game_Data/StreamingAssets/omake/omake.swf', 'RJ000002/RJ000002/Game/Game_Data/StreamingAssets/web/index.html'],
   'DeepRenpy': ['RJ000003/Game/Game.exe', 'RJ000003/Game/renpy/__init__.py', 'RJ000003/Game/renpy/common/00start.rpy',
     'RJ000003/Game/game/archive.rpa', 'RJ000003/Game/game/tl/chinese/script.rpyc'],
